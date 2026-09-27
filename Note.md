@@ -42,3 +42,17 @@ wget http://fishros.com/install -O fishros && . fishros # 使用fishros脚本一
 ```bash
 ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 ```
+## 4. 基础功能使用
+### 1. 底盘节点（启动底盘控制，odom、imu反馈）
+```bash
+ros2 launch ugv_bringup_cpp bringup.launch.py
+```
+### 2. cartographer建图
+```bash
+ros2 launch ugv_slam ugv_cartographer.launch.py
+```
+### 3. nav2导航
+启动AMCL定位（获得map->odom）
+```bash
+ros2 launch nav2_bringup localization_launch.py map:=<path/to/your/map.yaml>
+```
