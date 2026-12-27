@@ -25,3 +25,5 @@ __pycache__/
 *.cache
 *.out
 AGENTS.md
+# Local ROS bags, estimator output and archived workspaces
+/data/

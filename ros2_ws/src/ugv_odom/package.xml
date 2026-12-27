@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ugv_odom</name>
+  <version>0.1.0</version>
+  <description>Independent wheel, RF2O and stereo-inertial odometry on the rover</description>
+  <maintainer email="nvidia@localhost.localdomain">UGV operator</maintainer>
+  <license>GPL-3.0-only</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rf2o_laser_odometry</exec_depend>
+  <exec_depend>ugv_bringup</exec_depend>
+  <exec_depend>ugv_oak</exec_depend>
+  <exec_depend>ugv_vins</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

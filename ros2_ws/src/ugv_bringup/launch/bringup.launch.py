@@ -1,0 +1,90 @@
+import json
+import math
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+from ament_index_python.packages import get_package_share_directory
+
+PKG_DIR = get_package_share_directory('ugv_bringup')
+
+
+def state_publisher(context):
+    robot = ET.parse(Path(PKG_DIR) / 'urdf' / 'ugv_rover.urdf')
+    path = LaunchConfiguration('oak_extrinsics').perform(context)
+    if path:
+        fit = json.loads(Path(path).expanduser().read_text())
+        origin = robot.find("./joint[@name='3d_camera_link_joint']/origin")
+        for key, field in [('xyz', 'base_link_to_oak_xyz_m'), ('rpy', 'rpy_rad')]:
+            values = fit[field]
+            if len(values) != 3 or not all(math.isfinite(v) for v in values):
+                raise ValueError(f'Invalid {field} in {path}')
+            origin.set(key, ' '.join(map(str, values)))
+    return [Node(
+        package='robot_state_publisher',
+        executable='robot_state_publisher',
+        name='robot_state_publisher',
+        output='screen',
+        parameters=[{'robot_description': ET.tostring(robot.getroot(), encoding='unicode')}],
+    )]
+
+
+def generate_launch_description():
+    serial_node = Node(
+        condition=IfCondition(LaunchConfiguration("use_base")),
+        package="ugv_bringup",
+        executable="serial_node",
+        name="serial_node",
+        output="screen",
+        parameters=[
+            {
+                "baudrate": 230400,
+                "port": LaunchConfiguration("base_port"),
+                "do_servo_calib": False,
+                "sample_period_ms": LaunchConfiguration("sample_period_ms"),
+            }
+        ],
+    )
+    camera = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution([
+            FindPackageShare('ugv_oak'), 'launch', 'oak_d_lite.launch.py'])),
+        condition=IfCondition(LaunchConfiguration('use_oak')),
+    )
+    lidar_node = Node(
+        package="ldlidar_stl_ros2",
+        executable="ldlidar_stl_ros2_node",
+        name="LD06",
+        output="screen",
+        parameters=[
+            {"product_name": "LDLiDAR_LD06"},
+            {"topic_name": "scan"},
+            {"frame_id": "base_lidar_link"},
+            {"port_name": LaunchConfiguration("lidar_port")},
+            {"port_baudrate": 230400},
+            {"laser_scan_dir": True},
+            {"enable_angle_crop_func": False},
+            {"angle_crop_min": 135.0},
+            {"angle_crop_max": 225.0},
+        ],
+    )
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument('base_port', default_value='/dev/ttyTHS1'),
+            DeclareLaunchArgument('lidar_port', default_value='/dev/ttyACM0'),
+            DeclareLaunchArgument('use_oak', default_value='true'),
+            DeclareLaunchArgument('oak_extrinsics', default_value='',
+                                  description='Optional fit_board.py pose JSON'),
+            DeclareLaunchArgument('use_base', default_value='true'),
+            DeclareLaunchArgument('sample_period_ms', default_value='20'),
+            serial_node,
+            lidar_node,
+            OpaqueFunction(function=state_publisher),
+            camera,
+        ]
+    )

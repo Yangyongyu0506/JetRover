@@ -1,0 +1,45 @@
+%YAML:1.0
+imu: 0
+num_of_cam: 2
+imu_topic: "/oak/imu/data"
+image0_topic: "/oak/left/image_rect"
+image1_topic: "/oak/right/image_rect"
+output_path: "@OUTPUT@"
+cam0_calib: "left.yaml"
+cam1_calib: "right.yaml"
+image_width: 640
+image_height: 400
+use_gpu: 0
+use_gpu_acc_flow: 0
+use_gpu_ceres: 0
+estimate_extrinsic: 0
+body_T_cam0: !!opencv-matrix
+   rows: 4
+   cols: 4
+   dt: d
+   data: [0.008577041357, -0.071712006371, 0.997388501289, 0.076753683160, -0.999761596955, 0.019413493179, 0.009993274534, 0.037559763731, -0.020079432633, -0.997236433563, -0.071528399676, 0.007034169714, 0.000000000000, 0.000000000000, 0.000000000000, 1.000000000000]
+body_T_cam1: !!opencv-matrix
+   rows: 4
+   cols: 4
+   dt: d
+   data: [0.009199847773, -0.071510023922, 0.997397453014, 0.076987693896, -0.999752349067, 0.019554549907, 0.010623564079, -0.037563324864, -0.020263349593, -0.997248181777, -0.071312415515, 0.005455264041, 0.000000000000, 0.000000000000, 0.000000000000, 1.000000000000]
+
+multiple_thread: 1
+max_cnt: 120
+min_dist: 20
+freq: 12
+F_threshold: 1.0
+show_track: 0
+flow_back: 1
+max_solver_time: 0.04
+max_num_iterations: 8
+keyframe_parallax: 10.0
+acc_n: 0.10
+gyr_n: 0.006
+acc_w: 0.001
+gyr_w: 0.0001
+g_norm: 9.81
+estimate_td: 0
+td: 0.000000000
+load_previous_pose_graph: 0
+save_image: 0

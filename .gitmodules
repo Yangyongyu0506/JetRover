@@ -4,3 +4,11 @@
 [submodule "ros2_ws/src/ldlidar_stl_ros2"] 
     path = ros2_ws/src/ldlidar_stl_ros2
     url = https://github.com/ldrobotSensorTeam/ldlidar_stl_ros2.git
+[submodule "ros2_ws/src/rf2o_laser_odometry"]
+	path = ros2_ws/src/rf2o_laser_odometry
+	url = https://github.com/Yangyongyu0506/rf2o_laser_odometry.git
+	branch = jetrover
+[submodule "ros2_ws/src/VINS-Fusion-ROS2"]
+	path = ros2_ws/src/VINS-Fusion-ROS2
+	url = https://github.com/Yangyongyu0506/VINS-Fusion-ROS2.git
+	branch = jetrover

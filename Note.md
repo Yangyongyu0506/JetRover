@@ -45,7 +45,7 @@ ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 ## 4. 基础功能使用
 ### 1. 底盘节点（启动底盘控制，odom、imu反馈）
 ```bash
-ros2 launch ugv_bringup_cpp bringup.launch.py
+ros2 launch ugv_bringup bringup.launch.py
 ```
 ### 2. cartographer建图
 ```bash

@@ -1,0 +1,32 @@
+/oak:
+  ros__parameters:
+    camera:
+      i_pipeline_type: RGBD
+      i_nn_type: none
+      i_enable_imu: false
+      i_enable_ir: false
+      # TFPublisher otherwise substitutes the OAK-D-PRO housing for the Lite.
+      i_tf_custom_xacro_args: >-
+        camera_name:=oak camera_model:=OAK-D-LITE base_frame:=oak parent_frame:=3d_camera_link
+    pipeline_gen:
+      i_enable_imu: false
+    rgb:
+      i_resolution: 1080P
+      i_set_isp_scale: true
+      i_isp_num: 1
+      i_isp_den: 3
+      i_fps: 15.0
+    left:
+      i_resolution: 400P
+      i_fps: 15.0
+      i_publish_topic: false
+    right:
+      i_resolution: 400P
+      i_fps: 15.0
+      i_publish_topic: false
+    stereo:
+      i_align_depth: true
+      i_publish_topic: true
+      i_output_disparity: false
+      i_left_rect_publish_topic: true
+      i_right_rect_publish_topic: true

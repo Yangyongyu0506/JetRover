@@ -1,0 +1,37 @@
+/oak:
+  ros__parameters:
+    camera:
+      i_enable_imu: true
+      i_enable_ir: false
+      i_mx_id: 1944301041C9067E00
+      i_nn_type: none
+      i_pipeline_type: RGBD
+      i_tf_custom_xacro_args: camera_name:=oak camera_model:=OAK-D-LITE base_frame:=oak
+        parent_frame:=3d_camera_link
+    imu:
+      i_acc_freq: 200
+      i_gyro_freq: 200
+      i_sync_method: LINEAR_INTERPOLATE_ACCEL
+    left:
+      i_fps: 25.0
+      i_publish_topic: false
+      i_resolution: 400P
+    pipeline_gen:
+      i_enable_imu: true
+    rgb:
+      i_fps: 25.0
+      i_isp_den: 3
+      i_isp_num: 1
+      i_publish_topic: false
+      i_resolution: 1080P
+      i_set_isp_scale: true
+    right:
+      i_fps: 25.0
+      i_publish_topic: false
+      i_resolution: 400P
+    stereo:
+      i_align_depth: true
+      i_left_rect_publish_topic: true
+      i_output_disparity: false
+      i_publish_topic: false
+      i_right_rect_publish_topic: true
