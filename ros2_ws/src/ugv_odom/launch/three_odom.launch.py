@@ -4,6 +4,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -29,9 +30,20 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyACM0'),
         DeclareLaunchArgument('sample_period_ms', default_value='20',
                               description='ESP32 feedback period in milliseconds'),
+        DeclareLaunchArgument('use_yaw_pi', default_value='true',
+                              description='Request ESP32 IMU yaw-rate control on Rover'),
+        DeclareLaunchArgument('use_speaker', default_value='true'),
+        DeclareLaunchArgument('align_odom', default_value='true'),
+        DeclareLaunchArgument('laser_offset_ms', default_value='-75.0'),
+        DeclareLaunchArgument('prediction_offset_ms', default_value='25.0'),
+        DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
         # Bringup owns the serial port, LD06 and the calibrated static transforms.
         include('ugv_bringup', 'bringup.launch.py', use_base='true', use_oak='false',
                 sample_period_ms=LaunchConfiguration('sample_period_ms'),
+                use_yaw_pi=LaunchConfiguration('use_yaw_pi'),
+                use_speaker=LaunchConfiguration('use_speaker'),
+                speaker_device=LaunchConfiguration('speaker_device'),
+                speaker_odom_topics='[odom/raw, odom/laser, vins/odometry]',
                 base_port=LaunchConfiguration('base_port'),
                 lidar_port=LaunchConfiguration('lidar_port'),
                 oak_extrinsics=LaunchConfiguration('oak_extrinsics')),
@@ -46,6 +58,10 @@ def generate_launch_description():
                  'ld06_grid': True,
                  'freq': 50.0,  # Poll faster than the 10 Hz LD06. Only new scans publish.
              }]),
+        Node(package='ugv_odom', executable='time_aligner', output='screen',
+             condition=IfCondition(LaunchConfiguration('align_odom')),
+             parameters=[{key: ParameterValue(LaunchConfiguration(key), value_type=float)
+                          for key in ('laser_offset_ms', 'prediction_offset_ms')}]),
         # Only the VINS profile opens the OAK. It enables both mono streams and IMU.
         include('ugv_vins', 'oak_vins.launch.py', mode='vio', camera='true',
                 vins_config=LaunchConfiguration('vins_config')),

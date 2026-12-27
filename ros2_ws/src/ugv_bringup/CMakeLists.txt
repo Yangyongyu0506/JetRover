@@ -12,6 +12,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -24,6 +25,9 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_speaker test/test_speaker.py)
+  ament_add_pytest_test(test_yaw_pi test/test_yaw_pi.py)
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files
@@ -53,6 +57,7 @@ target_link_libraries(serial_node ugv_bringup_cpp_base)
 ament_target_dependencies(serial_node
   rclcpp
   ament_index_cpp
+  diagnostic_msgs
   geometry_msgs
   sensor_msgs
   std_msgs
@@ -97,6 +102,8 @@ install(TARGETS
   RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
+install(PROGRAMS scripts/speaker_node.py DESTINATION lib/${PROJECT_NAME} RENAME speaker_node)
+install(DIRECTORY sounds DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)

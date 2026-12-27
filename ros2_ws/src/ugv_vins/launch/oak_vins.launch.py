@@ -25,6 +25,7 @@ def estimator(context):
     params.write_text((config / (mode + '.yaml')).read_text().replace('@OUTPUT@', str(run)))
     return [Node(package='vins', executable='vins_node', namespace='vins',
                  arguments=[str(params)], output='screen',
+                 parameters=[{'rover_guard': mode == 'vio'}],
                  additional_env={'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'})]
 
 

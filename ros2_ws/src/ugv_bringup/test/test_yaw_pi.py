@@ -1,0 +1,69 @@
+"""Exercise the real ROS bridge using a private namespace and a pseudo-terminal."""
+
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import time
+
+from ament_index_python.packages import get_package_prefix
+from diagnostic_msgs.msg import DiagnosticArray
+from geometry_msgs.msg import Twist
+import pytest
+import rclpy
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_control_bridge(enabled):
+    executable = Path(get_package_prefix('ugv_bringup')) / 'lib/ugv_bringup/serial_node'
+    namespace = f'/yaw_pi_test_{os.getpid()}_{int(enabled)}'
+    master, slave = os.openpty()
+    rclpy.init(args=[])
+    node = rclpy.create_node('test_control', namespace=namespace)
+    commands = node.create_publisher(Twist, 'test_input', 10)
+    feedback = []
+    node.create_subscription(DiagnosticArray, 'base/motor_control', feedback.append, 10)
+    child = subprocess.Popen([
+        str(executable), '--ros-args', '-r', f'__ns:={namespace}',
+        '-r', '/tf:=test_tf', '-p', 'vel_topic:=test_input',
+        '-p', f'port:={os.ttyname(slave)}', '-p', 'baudrate:=230400',
+        '-p', f'use_yaw_pi:={str(enabled).lower()}'])
+    try:
+        deadline = time.monotonic() + 8
+        while (commands.get_subscription_count() == 0 or
+               node.count_publishers('base/motor_control') == 0):
+            assert child.poll() is None and time.monotonic() < deadline
+            rclpy.spin_once(node, timeout_sec=.05)
+        cmd = Twist()
+        cmd.angular.z = .5
+        commands.publish(cmd)
+        stream = b''
+        while stream.count(b'\n') < 3:
+            assert select.select([master], [], [], 3)[0]
+            stream += os.read(master, 4096)
+        frames = [json.loads(line) for line in stream.splitlines()]
+        assert [f['T'] for f in frames] == [131, 142, 13]
+        assert frames[-1] == dict(T=13, X=0, Z=.5, yaw_pi=enabled)
+        # Legacy telemetry must not be reported as a confirmed PI status.
+        legacy = b'{"T":1001,"L":0,"R":0}\n'
+        for mode, label in enumerate(('bypass', 'fallback', 'active')):
+            frame = dict(T=1001, L=-.084, R=.082, yp=mode, tl=-90, tr=90)
+            # Two frames in one read must both be consumed without a third write.
+            os.write(master, legacy + (json.dumps(frame) + '\n').encode())
+            deadline = time.monotonic() + 3
+            while len(feedback) <= mode:
+                assert time.monotonic() < deadline
+                rclpy.spin_once(node, timeout_sec=.05)
+            status = feedback[mode].status[0]
+            assert status.message == label
+            values = {x.key: float(x.value) for x in status.values}
+            assert values == dict(left_target_m_s=-.09, right_target_m_s=.09,
+                                  left_measured_m_s=-.084, right_measured_m_s=.082)
+    finally:
+        child.terminate()
+        child.wait(timeout=5)
+        os.close(master)
+        os.close(slave)
+        node.destroy_node()
+        rclpy.try_shutdown()

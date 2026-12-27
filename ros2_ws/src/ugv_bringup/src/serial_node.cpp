@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -36,6 +37,7 @@ public:
     pub_name_vol_ = this->declare_parameter<std::string>("vol_topic", "voltage");
     pub_name_joints_ = this->declare_parameter<std::string>("joints_topic", "joint_states");
     sub_name_vel_ = this->declare_parameter<std::string>("vel_topic", "cmd_vel");
+    this->declare_parameter<bool>("use_yaw_pi", true);
     sub_name_lights_ = this->declare_parameter<std::string>("lights_topic", "led_strl");
     sub_name_servos_ = this->declare_parameter<std::string>("servos_topic", "servos");
     do_servo_calib_ = this->declare_parameter<bool>("do_servo_calib", false);
@@ -75,6 +77,8 @@ public:
     pub_imu_ = this->create_publisher<sensor_msgs::msg::Imu>(pub_name_imu_, 10);
     pub_mag_ = this->create_publisher<sensor_msgs::msg::MagneticField>(pub_name_mag_, 10);
     pub_odomraw_ = this->create_publisher<nav_msgs::msg::Odometry>(pub_name_odomraw_, 10);
+    pub_control_ = this->create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
+        "base/motor_control", 10);
     pub_vol_ = this->create_publisher<std_msgs::msg::Float32>(pub_name_vol_, 10);
     if (has_gimbal) {
       pub_joints_ = this->create_publisher<sensor_msgs::msg::JointState>(pub_name_joints_, 10);
@@ -179,6 +183,7 @@ private:
     PublishImu(time_now, base_data);
     PublishMag(time_now, base_data);
     PublishOdomRaw(time_now, base_data);
+    PublishControl(time_now, base_data);
     PublishVoltage(base_data);
     if (pub_joints_) {
       PublishJoints(time_now, base_data);
@@ -255,6 +260,42 @@ private:
     tf_broadcaster_->sendTransform(t);
   }
 
+  void PublishControl(const rclcpp::Time &stamp, const nlohmann::json &data) {
+    // Older firmware lacks the PI state and wheel targets.
+    for (const char *key : {"yp", "tl", "tr", "L", "R"}) {
+      if (!data.contains(key) || !data.at(key).is_number()) {
+        return;
+      }
+    }
+    if (!data.at("yp").is_number_integer()) {
+      return;
+    }
+    const int mode = data.at("yp").get<int>();
+    if (mode < 0 || mode > 2) {
+      return;
+    }
+    using Status = diagnostic_msgs::msg::DiagnosticStatus;
+    diagnostic_msgs::msg::DiagnosticArray msg;
+    msg.header.stamp = stamp;
+    msg.status.resize(1);
+    auto &status = msg.status.front();
+    status.name = "base/yaw_rate";
+    status.hardware_id = "esp32";
+    status.level = mode == 1 ? Status::WARN : Status::OK;
+    status.message = mode == 2 ? "active" : (mode == 1 ? "fallback" : "bypass");
+    auto add = [&status](const char *key, double value) {
+      diagnostic_msgs::msg::KeyValue pair;
+      pair.key = key;
+      pair.value = std::to_string(value);
+      status.values.push_back(pair);
+    };
+    add("left_target_m_s", data.at("tl").get<double>() * 0.001);
+    add("right_target_m_s", data.at("tr").get<double>() * 0.001);
+    add("left_measured_m_s", data.at("L").get<double>());
+    add("right_measured_m_s", data.at("R").get<double>());
+    pub_control_->publish(msg);
+  }
+
   void PublishVoltage(const nlohmann::json &base_data) {
     std_msgs::msg::Float32 msg;
     msg.data = static_cast<float>(base_data.value("v", 0.0) / 100.0);
@@ -278,7 +319,8 @@ private:
     if (wz > -0.2 && wz < 0.2) {
       wz = 0.0;
     }
-    base_->SendCommand(nlohmann::json{{"T", 13}, {"X", vx}, {"Z", wz}});
+    base_->SendCommand(nlohmann::json{{"T", 13}, {"X", vx}, {"Z", wz},
+                                     {"yaw_pi", get_parameter("use_yaw_pi").as_bool()}});
   }
 
   void LightsCallback(const std_msgs::msg::Float32MultiArray::SharedPtr msg) {
@@ -343,6 +385,7 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr pub_imu_;
   rclcpp::Publisher<sensor_msgs::msg::MagneticField>::SharedPtr pub_mag_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odomraw_;
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr pub_control_;
   rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr pub_vol_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr pub_joints_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr sub_vel_;

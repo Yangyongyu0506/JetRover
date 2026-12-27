@@ -3,3 +3,31 @@
   depth: 100
   reliability: reliable
   durability: transient_local
+# Foxglove can start before a volatile keyboard publisher. Never inherit
+# transient_local durability for the recorder's command subscription.
+/cmd_vel:
+  history: keep_last
+  depth: 20
+  reliability: reliable
+  durability: volatile
+# Keep motion streams fresh.
+/odom/raw: &base
+  history: keep_last
+  depth: 5
+  reliability: best_effort
+  durability: volatile
+/odom/laser: *base
+/odom/aligned/base: *base
+/odom/aligned/laser: *base
+/odom/aligned/vins: *base
+/vins/health: *base
+/vins/odometry:
+  history: keep_last
+  depth: 3
+  reliability: best_effort
+  durability: volatile
+/vins/imu_propagate:
+  history: keep_last
+  depth: 8
+  reliability: best_effort
+  durability: volatile

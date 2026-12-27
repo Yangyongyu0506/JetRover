@@ -34,6 +34,14 @@ for topic in ['/odom/raw','/odom/laser','/vins/odometry','/vins/imu_propagate']:
         return [p.x,p.y,p.z,q.x,q.y,q.z,q.w,v.x,v.y,w.z]
     x = np.array([pose(m) for m in data])
     assert np.isfinite(x).all() and np.allclose(np.linalg.norm(x[:,3:7],axis=1),1,atol=.001)
+    if topic.startswith('/vins/'):
+        speed = np.linalg.norm([[m.twist.twist.linear.x, m.twist.twist.linear.y,
+                                 m.twist.twist.linear.z] for m in data], axis=1)
+        bad = np.flatnonzero(~np.isfinite(speed) | (speed > 2.0))
+        if bad.size:
+            i = bad[0]
+            sys.exit(f'{topic} invalid speed {speed[i]:.2f} m/s at sample {i} '
+                     f'({len(bad)}/{len(data)} outside rover limits)')
     print(topic,data[0].header.frame_id,data[0].child_frame_id,len(t),'Hz',round(1e9/np.mean(np.diff(t)),2),'max_gap_ms',round(np.max(np.diff(t))/1e6,2),'end-start_mm',np.round((x[-1,:3]-x[0,:3])*1000,2),'v_max',np.max(abs(x[:,7:]),axis=0).round(4))
 for topic in ['/tf','/tf_static']:
     edges={(v.header.frame_id,v.child_frame_id) for m in samples(topic,TFMessage) for v in m.transforms}

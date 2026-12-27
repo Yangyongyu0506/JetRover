@@ -4,7 +4,6 @@
 #include <chrono>
 #include <string>
 
-#include <cerrno>
 #include <sys/select.h>
 #include <unistd.h>
 
@@ -13,27 +12,25 @@ namespace ugv_bringup {
 BaseController::ReadLine::ReadLine(boost::asio::serial_port &port) : port_(port) {}
 
 std::optional<std::string> BaseController::ReadLine::ReadLineOnce() {
-  int fd = port_.native_handle();
-  fd_set read_fds;
-  FD_ZERO(&read_fds);
-  FD_SET(fd, &read_fds);
-  timeval timeout;
-  timeout.tv_sec = 0;
-  timeout.tv_usec = 0;
-  int ready = select(fd + 1, &read_fds, nullptr, nullptr, &timeout);
-  if (ready <= 0 || !FD_ISSET(fd, &read_fds)) {
-    return std::nullopt;
-  }
-  std::array<char, 512> temp{};
-  ssize_t read_bytes = ::read(fd, temp.data(), temp.size());
-  if (read_bytes <= 0) {
-    if (read_bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+  // A previous read may already contain the entire next feedback frame.
+  auto newline_pos = buffer_.find('\n');
+  if (newline_pos == std::string::npos) {
+    const int fd = port_.native_handle();
+    fd_set read_fds;
+    FD_ZERO(&read_fds);
+    FD_SET(fd, &read_fds);
+    timeval timeout{};
+    if (select(fd + 1, &read_fds, nullptr, nullptr, &timeout) <= 0) {
       return std::nullopt;
     }
-    return std::nullopt;
+    std::array<char, 512> temp{};
+    const ssize_t read_bytes = ::read(fd, temp.data(), temp.size());
+    if (read_bytes <= 0) {
+      return std::nullopt;
+    }
+    buffer_.append(temp.data(), static_cast<std::size_t>(read_bytes));
+    newline_pos = buffer_.find('\n');
   }
-  buffer_.append(temp.data(), static_cast<std::size_t>(read_bytes));
-  auto newline_pos = buffer_.find('\n');
   if (newline_pos != std::string::npos) {
     std::string line = buffer_.substr(0, newline_pos + 1);
     buffer_.erase(0, newline_pos + 1);

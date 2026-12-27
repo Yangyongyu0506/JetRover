@@ -1,0 +1,14 @@
+# Add to header.stamp. Calibrated against base yaw-rate motion, not bag arrival.
+offset_ms: {base: 0, laser: -75, vins: 15}
+# Initial hypotheses only. Body-frame velocity standard deviations, m/s, m/s, rad/s.
+# Base vy = 0 is a soft nonholonomic constraint. VINS contributes linear velocity only.
+sigma:
+  base: [0.065, 0.035, 0.035]
+  laser: [0.045, 0.060, 0.19]
+  vins: [0.065, 0.080]
+# Velocity random walk, standard deviation per sqrt(s).
+walk: [0.75, 0.25, 1.8]
+max_gap_s: 0.5
+max_speed_m_s: 2.0
+max_yaw_rate_rad_s: 5.0
+camera: '1944301041C9067E00'

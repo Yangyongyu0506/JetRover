@@ -48,8 +48,20 @@ def generate_launch_description():
                 "port": LaunchConfiguration("base_port"),
                 "do_servo_calib": False,
                 "sample_period_ms": LaunchConfiguration("sample_period_ms"),
+                "use_yaw_pi": LaunchConfiguration("use_yaw_pi"),
             }
         ],
+    )
+    speaker_node = Node(
+        condition=IfCondition(LaunchConfiguration('use_speaker')),
+        package='ugv_bringup',
+        executable='speaker_node',
+        output='screen',
+        parameters=[{
+            'device': LaunchConfiguration('speaker_device'),
+            'auto_announce': LaunchConfiguration('use_base'),
+            'odom_topics': LaunchConfiguration('speaker_odom_topics'),
+        }],
     )
     camera = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([
@@ -82,7 +94,12 @@ def generate_launch_description():
                                   description='Optional fit_board.py pose JSON'),
             DeclareLaunchArgument('use_base', default_value='true'),
             DeclareLaunchArgument('sample_period_ms', default_value='20'),
+            DeclareLaunchArgument('use_yaw_pi', default_value='true'),
+            DeclareLaunchArgument('use_speaker', default_value='true'),
+            DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
+            DeclareLaunchArgument('speaker_odom_topics', default_value='[odom/raw]'),
             serial_node,
+            speaker_node,
             lidar_node,
             OpaqueFunction(function=state_publisher),
             camera,

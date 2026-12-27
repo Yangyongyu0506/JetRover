@@ -1,0 +1,20 @@
+from setuptools import setup
+
+name = 'ugv_localization'
+setup(
+    name=name,
+    version='0.1.0',
+    packages=[name],
+    data_files=[
+        ('share/ament_index/resource_index/packages', ['resource/' + name]),
+        ('share/' + name, ['package.xml', 'README.md']),
+        ('share/' + name + '/config', ['config/offline.yaml']),
+    ],
+    install_requires=['setuptools'],
+    extras_require={'test': ['pytest']},
+    maintainer='nvidia',
+    maintainer_email='yang-yy24@mails.tsinghua.edu.cn',
+    description='Offline planar odometry fusion for UGV Rover SQLite bags',
+    license='Apache-2.0',
+    entry_points={'console_scripts': ['offline_fusion = ugv_localization.offline:main']},
+)

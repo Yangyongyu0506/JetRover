@@ -17,7 +17,7 @@ git submodule status
 
 ```bash
 sudo bash ros2_ws/src/ugv_oak/scripts/setup_device.sh
-sudo apt install libceres-dev libeigen3-dev libboost-all-dev libopencv-dev nlohmann-json3-dev     ros-humble-cv-bridge ros-humble-tf2-geometry-msgs ros-humble-robot-state-publisher     ros-humble-rosbag2 ros-humble-eigen3-cmake-module python3-scipy python3-opencv
+sudo apt install alsa-utils libceres-dev libeigen3-dev libboost-all-dev libopencv-dev nlohmann-json3-dev     ros-humble-cv-bridge ros-humble-tf2-geometry-msgs ros-humble-robot-state-publisher     ros-humble-rosbag2 ros-humble-eigen3-cmake-module python3-scipy python3-opencv
 ./ros2_ws/scripts/build_odom.sh
 source ros2_ws/install/setup.bash
 ```
@@ -34,13 +34,117 @@ source ros2_ws/install/setup.bash
 # 等价 ROS 入口，需先加载 ros2_ws/install/setup.bash
 # ros2 launch ugv_odom three_odom.launch.py
 
-# 终端二，待 VINS 显示 Initialization finish! 后开始
+# 终端二，听到 Initialization finish! 后开始
 ./ros2_ws/scripts/record.sh square_01
 ```
 
 每段动作前后静止数秒。在录包终端按 Ctrl+C 并等待写入完成，换标签即可继续。全部结束并停车后，可先在终端二执行 `./ros2_ws/scripts/stop_camera.sh`，再在终端一按 Ctrl+C。预先停止相机可降低 DepthAI 容器退出超时的风险。
 
 脚本以仓库内的 `data/` 保存本机数据。录包在 `drive_tests/`，VINS 配置快照和轨迹在 `vins/`。可在两个终端设置同一绝对路径 `UGV_DATA_DIR`。直接用 ros2 launch 或 ros2 run 时，未指定该变量的 VINS 与 OAK 工具默认写到 `~/.ros/jetrover/`。
+
+## VINS 启动与故障恢复
+
+三路启动和 `oak_vins.launch.py mode:=vio` 默认启用 `rover_guard`。启动时保持底盘静止并让双目看到有纹理的场景。相机开始送帧后，程序等待至少 0.6 秒平稳 IMU，建立双目窗口，再连续检查 8 帧解算结果。通常约 2 秒后才开始发布。听到初始化提示再行驶。直接运行 `vins_node` 需另加 `--ros-args -p rover_guard:=true`。纯双目模式不启用这套检查。
+
+```bash
+source ros2_ws/install/setup.bash
+ros2 topic echo /vins/health --once
+```
+
+`record.sh` 会录制 `/vins/health`。消息为 JSON 格式的 `std_msgs/String`，含状态、原因、估计器代次 `epoch`、跟踪数、双目匹配数、剔除数、按 VINS 归一化焦距折算的平均重投影误差、速度和 IMU 偏置范数。
+
+| state | 含义与处理 |
+|---|---|
+| waiting | 正在等待静止窗口、验证解算、等待积压消退或视觉跟踪偏弱。保持静止，检查光照与遮挡。 |
+| tracking | 校验通过，输出优化位姿和 IMU 预测。 |
+| reset | 状态、传感器或求解异常，停止输出并重新初始化。停车后等待 tracking 恢复。 |
+
+平均重投影误差超过 3 像素、跟踪点或双目匹配不足、剔除点过多时，跳过该帧并暂停预测。下一帧合格即可恢复，连续三帧不合格则重置。
+
+预测距离最近优化时刻超过 250 ms 时暂停，视觉持续中断超过 1 秒或后端测量间隔超过 400 ms 时重置。IMU 间隔超过 80 ms、非法测量或估计速度超过 2 m/s 也会触发重置。这些阈值针对本车。保护不会控制电机，传感器完全断流时仍需检查消息新鲜度。
+
+每次重置都会创建新视觉原点。首段保存为 `vio.csv`，恢复后使用 `vio_reset_<epoch>.csv`。下游应按代次分段，避免对跨重置的两帧直接求差。首次初始化语音只播放一次。
+
+在 Jetson 上验证前先加载工作区。下列回归使用以约 19 秒静止开始的 `timing_01` 单文件 SQLite 录包。测试使用独立 ROS 域和话题命名空间，只取左右目与 OAK IMU，并模拟启动转动、异常测量、图像遮挡和 IMU 中断。
+
+```bash
+cd ros2_ws
+colcon test --packages-select vins
+colcon test-result --test-result-base build/vins --verbose
+python3 src/ugv_vins/tools/test_recovery.py ../data/drive_tests/20261227-223043-timing_01
+```
+
+## 里程计时间对齐
+
+`run.sh` 默认启动 `time_aligner`。原始话题及 TF 保持原有语义，另以 RF2O 的频率发布同一测量时刻的三路 `nav_msgs/Odometry`。各路坐标系、原点及参考点仍然独立。节点不发布 TF，不接管控制。
+
+| 对齐话题 | 数据来源 | 时间处理 |
+|---|---|---|
+| `/odom/aligned/laser` | `/odom/laser` | LD06 发布时刻减 75 ms，作为采样时刻 |
+| `/odom/aligned/base` | `/odom/raw` | 在采样时刻插值，最大跨度 60 ms |
+| `/odom/aligned/vins` | `/vins/imu_propagate` | IMU 时间加 25 ms 后插值，最大跨度 40 ms |
+
+偏移来自本车运动曲线拟合。VINS 优化位姿使用图像时间，离线补偿为 +15 ms。高频预测使用 IMU 时间，两者相差约 10 ms。处理对齐话题时不要再次补偿，也不要把预测和优化结果当成独立观测。插值保留邻近样本协方差，VINS 原始零协方差不能直接用作融合权重。
+
+同步输出约 10 Hz。任一路缺少插值区间、优化位姿超过 250 ms 未更新或样本过旧时跳过该组。VINS 优化或预测的三维线速度非有限或超过本车 2 m/s 上限时，清空视觉插值缓存并等待有效更新。原始话题保留异常值供诊断。通过 `run.sh align_odom:=false` 关闭对齐，或传入 `laser_offset_ms:=-75.0 prediction_offset_ms:=25.0` 调整偏移。
+
+`record.sh` 对上述里程计采用短队列、尽力传输，拥塞时可能丢帧。录制结束后运行以下检查。它显示消息到达频率、接收时间与原始或已校正时间戳的差值及最大帧间隔。默认 P99 超过 250 ms、时间倒退或录到的激光时间戳匹配率低于 95% 时返回非零。自定义激光偏移时同步指定 `--laser-offset-ms`。
+
+```bash
+python3 ros2_ws/src/ugv_odom/tools/check_timing.py "data/drive_tests/录包目录名" --require-aligned
+source ros2_ws/install/setup.bash
+python3 ros2_ws/src/ugv_odom/tools/verify_bag.py "data/drive_tests/录包目录名"
+```
+
+时间检查只验证消息传输和配对。第二条检查脚本还核对位姿、VINS 速度和 TF，适用于单个 SQLite3 文件。若速度异常，请隔离视觉结果，保留双目与 IMU 数据供离线重算。录包器以 volatile 持久性订阅 `/cmd_vel`，兼容先启动 Foxglove 再启动键盘遥控的顺序。
+
+## 底盘 IMU 角速度控制
+
+Rover 新固件支持由 ESP32 执行的 25 Hz 陀螺仪角速度 PI 外环，原有编码器轮速 PID 以 50 Hz 工作。`serial_node` 在每条 `T=13` 速度指令中发送 `yaw_pi` 布尔值，默认开启。启动时可用 `./ros2_ws/scripts/run.sh use_yaw_pi:=false` 对照。切换前先停车，参数在下一条速度指令上生效。
+
+```bash
+source ros2_ws/install/setup.bash
+ros2 param set /serial_node use_yaw_pi true
+ros2 topic echo /base/motor_control
+```
+
+上电后保持静止至少 3 秒供陀螺仪校准。`record.sh` 会录制 `/base/motor_control`。其中 `status[0].message` 为 `bypass`（停车、关闭或直接轮速控制）、`fallback`（等待有效陀螺仪数据，使用原差速控制）或 `active`（外环工作）。`values` 包含左右轮速度目标和实测值，单位 m/s。旧固件没有 `yp/tl/tr` 字段时，该话题没有消息，不能从参数值推断实际启用状态。
+
+## 扬声器
+
+`ugv_bringup` 的独立节点 `speaker_node` 使用 `aplay` 离线播放英文提示。三路启动时，底盘、RF2O 与 VINS 在最近一秒内都发出有效位姿后，自动播报一次 “Initialization finish!”。单独使用 `bringup.launch.py` 时只等待底盘里程计。关闭底盘后不自动播报。音频播放失败不会阻塞底盘或 VINS。
+
+默认声卡为 `plughw:CARD=Device,DEV=0`。在另一台车上用 `aplay -L` 确认设备名，再通过 `./ros2_ws/scripts/run.sh speaker_device:=设备名` 指定。静音启动用 `./ros2_ws/scripts/run.sh use_speaker:=false`。
+
+```bash
+source ros2_ws/install/setup.bash
+# 已启动整车时，直接调用服务重播
+ros2 service call /speaker_node/play std_srvs/srv/Trigger '{}'
+# 未启动整车时，单独启动扬声器，在另一个终端调用上面的服务
+ros2 run ugv_bringup speaker_node --ros-args -p auto_announce:=false
+```
+
+默认语音 `sounds/initialization.wav` 由 FFmpeg 的 Flite 滤镜使用 `slt` 英文声音合成。可用节点参数 `wav_file` 指定其他本地 WAV 文件。
+
+## 离线里程计融合对照
+
+在 Jetson 上使用以下命令。脚本直接读取 rosbag2 的 SQLite 数据，无需连接硬件，不启动控制节点或发布 `/cmd_vel`。
+
+```bash
+cd ~/UGV_Rover/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select ugv_localization
+bags=(../data/drive_tests/20261227-20*-fused_*)
+./scripts/offline_fusion.sh "${bags[@]}"
+./scripts/offline_fusion.sh "${bags[@]}" --no-offsets
+./scripts/offline_fusion.sh "${bags[@]}" --base-yaw-only
+```
+
+默认给 RF2O、VINS 时间戳分别加上 −75 ms、+15 ms。`--no-offsets` 关闭时间补偿。`--base-yaw-only` 让融合器只用底盘角速度，保留激光和视觉线速度。参数与算法见 [ugv_localization](ros2_ws/src/ugv_localization/README.md)。
+
+每次运行新建 `data/fusion_runs/` 下的独立目录。打开 `report.html` 查看轨迹，`metrics.csv` 汇总底盘原始轨迹、底盘 + RF2O 和底盘 + RF2O + VINS 的首尾差值。各包子目录含 `trajectory.csv` 和 `diagnostics.json`。新采集时将上面的目录参数换成实际录包路径。
+
+`scripts/fusion_endpoints_20261227.csv` 保存六段录包在车体初始坐标系下的激光首尾配准结果和双目首尾估计。航向以度计，`turns` 表示另加的有符号整圈数。参考只参与评估，按完整录包目录名匹配。新包没有参考时保留轨迹和转角，误差留空。可用 `python3 scripts/evaluate_fusion.py 结果目录 --references 自定义参考.csv` 重新计算。评估假设首尾各静止一秒，既不强制闭环，也不把传感器配准当成外部真值。
 
 ## 迁移到另一台车
 
@@ -60,6 +164,7 @@ source ros2_ws/install/setup.bash
 | [rf2o_laser_odometry](https://github.com/Yangyongyu0506/rf2o_laser_odometry/tree/jetrover) | 适配 LD06 可变点数、静态 TF 与车体速度，发布 /odom/laser |
 | [VINS-Fusion-ROS2](https://github.com/Yangyongyu0506/VINS-Fusion-ROS2/tree/jetrover)、ugv_vins | OAK 双目和 IMU，发布 /vins/odometry 和 /vins/imu_propagate |
 | ugv_odom | 三路联合启动，含 tools/verify_bag.py 和独立仿真测试 tools/test_rf2o.py |
+| ugv_localization | 离线 EKF 对照评估，读取已录制的里程计 |
 | ugv_slam、ugv_nav | 建图与导航，单独部署 |
 
 轮式独占 odom → base_footprint 动态 TF。激光位姿为 laser_odom → base_footprint。VINS 位姿为 vins_world → vins_body，参考点在 OAK IMU，平移按 RGB 光心近似。比较前要换算车体参考点、对齐起点和时间戳。VINS 没有填充角速度和有效协方差。
