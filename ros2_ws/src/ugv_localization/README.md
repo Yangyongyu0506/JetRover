@@ -1,5 +1,79 @@
 # 车载里程计离线融合
 
+本包读取未压缩的 ROS 2 SQLite3 录包。两个入口均不建立 ROS 节点，不发送速度或 TF。评估输出不能直接用于控制。
+
+## 按到达顺序做自适应融合
+
+在 Jetson 的 `ros2_ws` 目录运行。下列命令从源码加载融合模块，依赖已安装的 ROS 环境和本车 `ugv_oak`、`ugv_vins` 标定。每次使用新输出目录。构建并加载本包后也可使用 `ros2 run ugv_localization adaptive_fusion`。
+
+```bash
+source install/setup.bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+export PYTHONPATH="$PWD/src/ugv_localization:${PYTHONPATH:-}"
+cfg=src/ugv_localization/config/adaptive.yaml
+drive=../data/drive_tests
+bag="$drive/20261227-231219-vins_reliability_01"
+out=$(mktemp -d ../data/fusion-XXXXXX)
+python3 -m ugv_localization.adaptive --config "$cfg" --output "$out/current" \
+  "$bag" "$drive"/20261227-205*-fused* "$drive"/*timing_01 "$drive"/*yaw_pi_on_01
+python3 -m ugv_localization.offline --output "$out/legacy" "$drive"/20261227-205*-fused*
+python3 scripts/evaluate_adaptive.py "$out/current" --legacy "$out/legacy"
+python3 scripts/stress_adaptive.py --seeds 5 --output "$out/stress.csv"
+python3 -m pytest -q src/ugv_localization/test
+```
+
+### 对照模型
+
+| 列前缀 | 含义 |
+| --- | --- |
+| `base` | 仅底盘，保留底盘内置 IMU 估计 |
+| `fixed` | 底盘和两路辅助源，使用相同时间处理及硬门控，保留固定增益 |
+| `laser_only`、`vins_only` | 底盘加一路动态评分的辅助源 |
+| `scored` | 底盘加两路独立评分，未加三方一致性与持续静止判断 |
+| `adaptive` | 加入三方一致性与持续静止判断的最终方案 |
+| `legacy_ekf` | 可选的原离线 EKF，在共同时间段内单独评估 |
+
+### 时间、坐标和增量
+
+每条有效 `/odom/raw` 驱动一次预测和输出。消息按 SQLite 接收时间排序，同一时间按记录序号排序。雷达和视觉不相互等待。程序将 RF2O 和 VINS 优化解的时间戳分别补偿 −75 ms 和 +15 ms。这里使用 `/vins/odometry`，不重复计入高频预测或原始 IMU。其他相机可传入 `--rectified` 与 `--settings`。静态 TF 与外参必须在相应观测使用前可用。
+
+每路增量均在 `base_footprint` 的区间中点方向表达。只在同一代次内相减，不直接混合绝对坐标。对延迟到达的观测，先从已收到的底盘历史插值得到相同时间区间的运动，再将辅助与底盘的增量差乘以逐轴增益，按时间重叠比例分摊到最近约 0.65 秒的底盘增量中。重积分到当前时刻，修正结果在之后的底盘输出生效。已写出的行不会改动。该方法是有限历史的增量互补融合，不提供 EKF 协方差。若底盘断流，程序不外推新的高频输出。
+
+### 质量与降级
+
+- 对齐后年龄达到 250 ms、时间倒退、错误坐标系、超过速度或增量门限的样本不参与校正。间隔超过 350 ms 时重新取参考。每次重新取参考后的增益在 0.5 秒内逐渐恢复。
+- VINS 需要同帧 `/vins/health` 为 `tracking`，按 `td` 补偿健康消息和图像时钟差。等待、重置及代次改变均清除视觉参考。按跟踪点、双目匹配、当帧内点数、剔除率、重投影误差和偏置取最弱项。旧包未提供 `current_inliers` 时跳过该项，缺少整个健康话题时使用 0.5 先验。声明了话题但缺少对应帧时不使用该观测。同帧匹配容差为 2 ms，辅助位姿最多等 25 ms，不阻塞底盘。
+- RF2O 匹配同帧 `/scan`，使用有效回波、角覆盖、局部法向分布和按底盘运动补偿后的双向点云重叠。几何滤波前另统计车头 ±60° 原始光束。连续的 10° 分区中若至少 65% 光束为有效且近于 0.30 m，结合覆盖比例、连片宽度与距离降权。大片无效回波单独评分。近场项下限 0.20，狭窄自遮挡或单个近障碍不触发整路禁用。此判断不能替代避障。
+- 每路先按质量、时效和与底盘运动的残差独立缩放增益。两路高质量运动至少重叠 0.35 秒后，在最近 0.65 秒内分别比较平移与航向。两路一致且持续偏离底盘时提高对应增益。若其中一路单独偏离，抑制该分量。两路不同步、缺测或证据不足时退出一致性判断。每个分量两路最大份额之和不超过 1。
+- 当底盘速度不超过 0.005 m/s 且角速度不超过 0.010 rad/s 持续 0.35 秒时，只有两路持续一致的运动证据才能校正相应分量。这可抑制静止遮挡引发的漂移，也可能漏掉轮速不变时被外力推动的真实运动。
+
+参数见 `config/adaptive.yaml`。评分为可解释的工程假设，尚未做概率标定。
+
+### 输出与复算
+
+每个包目录下的 `trajectory.csv` 包含校正后相对时间 `time_s`、接收时间 `receipt_s` 和六组轨迹，以米、展开弧度为单位。`updates.csv` 给出各次决策，`gain_x/y/yaw` 是最终实际增益。没有增益的记录不做校正。`quality` 和轨迹中的 `*_recent_q` 仅指独立评分和最近有效状态，不代表逐轴权重。`stationary_hold` 与 `suppressed` 均为零增益。`diagnostics.json` 记录输入、校正参数、异常和拒绝计数。
+
+评估脚本输出 `corrections.csv` 与 `metrics.csv`。历史六组用 `scripts/fusion_endpoints_20261227.csv`，另将可靠性测试第 20–425 秒在 `scripts/fusion_reliability_reference.csv` 中单列。两类参考为首尾扫描配准和双目 PnP，来自同一组传感器，无法代替外部真值。各段按首末一秒的中位位姿比较并保留完整圈数，不假定车辆回到起点。未提供参考的包保留空误差列。压力脚本的合成轨迹误差与实车端点偏差应分开解读。
+
+使用新版 VINS 重算的结果包时，沿用上面的环境和变量。替换包必须同时含优化解和健康消息，保留原始传感器时间戳。请将 `vio` 设置为本次重算的结果目录。
+
+```bash
+vio=../data/recovery_replay/results
+# 仅用于 scripts/replay_vins.py 写回原包时钟的结果
+python3 -m ugv_localization.adaptive --config "$cfg" "$bag" \
+  --recomputed-vins "$vio" --replay-receipts --output "$out/mapped"
+python3 scripts/evaluate_adaptive.py "$out/mapped"
+for ms in 120 160 220 300; do
+  python3 -m ugv_localization.adaptive --config "$cfg" "$bag" \
+    --recomputed-vins "$vio" --assumed-delay-ms "$ms" --output "$out/replay$ms"
+  python3 scripts/evaluate_adaptive.py "$out/replay$ms"
+done
+```
+
+`--replay-receipts` 使用 `scripts/replay_vins.py` 将原速回放的实际接收时刻映射到原包时钟，反映本次离线回放的计算负载。普通第二次录包的墙钟与原包不同，需改用 `--assumed-delay-ms`。四档延迟从每帧图像时刻算起，保持重算记录的先后顺序。扣除 15 ms 的测量时钟补偿后，220 ms 进入降权区间，300 ms 触发过期拒绝。只有同帧健康和位姿都到达才允许修正。两类结果都不能直接代表实机全负载延迟。
+
+## 原离线 EKF
+
 从 ROS 2 Humble 未压缩的 SQLite3 录包读取三路里程计和 `/tf_static`。不建立 ROS 节点，不发布速度、TF 或其他消息。程序每个包独立重置，比较以下三条轨迹。
 
 | CSV 前缀 | 数据源 |
@@ -8,7 +82,7 @@
 | `dual` | 底盘 + `/odom/laser` |
 | `triple` | 底盘 + RF2O + `/vins/odometry` |
 
-## 在 Jetson 上运行
+### 在 Jetson 上运行
 
 先构建 `ugv_oak`、`ugv_vins` 并保留对应的标定文件。在 `ros2_ws` 目录执行以下命令。每次运行使用新输出目录，避免混合两轮结果。
 
@@ -27,7 +101,7 @@ colcon test-result --verbose
 
 可通过 `--config` 指定另一份 YAML。默认 `config/offline.yaml` 直接把偏移量加到消息头时间上。以底盘为参考，RF2O 提前 75 ms，VINS 推迟 15 ms。这是基于本车旧数据的运动相关性初值，不能代替传感器时钟标定。换相机或标定时请同时指定 `--rectified /path/to/rectified.json --settings /path/to/settings.yaml`，以后者中的 `body_T_cam0` 和包内 TF 复原 VINS 至底盘外参。
 
-## 算法与输出
+### 算法与输出
 
 二维 EKF 状态为平面位置、展开航向、车体系纵横速度和航向角速度。速度按随机游走建模。各传感器先转到 `base_footprint`，用相邻位姿和真实时间差估算车体系速度。每个观测区间只在中点更新一次，因此本方法使用后一帧信息，适用于离线测试。底盘横向速度软约束为零。VINS 只提供平面线速度。默认同时观测底盘与 RF2O 航向角速度。传入 `--base-yaw-only` 后，双源和三源模型均只使用底盘角速度。RF2O 继续提供平面线速度，其位姿朝向仍用于坐标转换和异常跳变检测。不再融合任何原始 IMU，也不直接采用零协方差。噪声参数均为待验证的假设。
 

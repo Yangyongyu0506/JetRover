@@ -1,0 +1,2 @@
+bag,scan_x_m,scan_y_m,scan_yaw_deg,turns,stereo_x_m,stereo_y_m,stereo_yaw_deg,start_s,end_s
+20261227-231219-vins_reliability_01,-0.09820,-0.04430,-3.01911,-1,-0.09921,-0.04516,-3.17070,20,425

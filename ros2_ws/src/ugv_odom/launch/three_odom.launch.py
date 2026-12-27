@@ -33,6 +33,10 @@ def generate_launch_description():
         DeclareLaunchArgument('use_yaw_pi', default_value='true',
                               description='Request ESP32 IMU yaw-rate control on Rover'),
         DeclareLaunchArgument('use_speaker', default_value='true'),
+        DeclareLaunchArgument('motion_recovery', default_value='true', choices=['true', 'false'],
+                              description='Allow validated VINS recovery while moving'),
+        DeclareLaunchArgument('oak_rectified', default_value='true', choices=['true', 'false'],
+                              description='Enable OAK rectified stereo feature checks'),
         DeclareLaunchArgument('align_odom', default_value='true'),
         DeclareLaunchArgument('laser_offset_ms', default_value='-75.0'),
         DeclareLaunchArgument('prediction_offset_ms', default_value='25.0'),
@@ -64,5 +68,7 @@ def generate_launch_description():
                           for key in ('laser_offset_ms', 'prediction_offset_ms')}]),
         # Only the VINS profile opens the OAK. It enables both mono streams and IMU.
         include('ugv_vins', 'oak_vins.launch.py', mode='vio', camera='true',
+                motion_recovery=LaunchConfiguration('motion_recovery'),
+                oak_rectified=LaunchConfiguration('oak_rectified'),
                 vins_config=LaunchConfiguration('vins_config')),
     ])

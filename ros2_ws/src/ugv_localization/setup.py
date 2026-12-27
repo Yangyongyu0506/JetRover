@@ -8,7 +8,7 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + name]),
         ('share/' + name, ['package.xml', 'README.md']),
-        ('share/' + name + '/config', ['config/offline.yaml']),
+        ('share/' + name + '/config', ['config/offline.yaml', 'config/adaptive.yaml']),
     ],
     install_requires=['setuptools'],
     extras_require={'test': ['pytest']},
@@ -16,5 +16,8 @@ setup(
     maintainer_email='yang-yy24@mails.tsinghua.edu.cn',
     description='Offline planar odometry fusion for UGV Rover SQLite bags',
     license='Apache-2.0',
-    entry_points={'console_scripts': ['offline_fusion = ugv_localization.offline:main']},
+    entry_points={'console_scripts': [
+        'offline_fusion = ugv_localization.offline:main',
+        'adaptive_fusion = ugv_localization.adaptive:main',
+    ]},
 )

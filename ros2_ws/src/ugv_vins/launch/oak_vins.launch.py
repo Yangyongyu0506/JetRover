@@ -25,7 +25,9 @@ def estimator(context):
     params.write_text((config / (mode + '.yaml')).read_text().replace('@OUTPUT@', str(run)))
     return [Node(package='vins', executable='vins_node', namespace='vins',
                  arguments=[str(params)], output='screen',
-                 parameters=[{'rover_guard': mode == 'vio'}],
+                 parameters=[{'rover_guard': mode == 'vio',
+                              'rover_motion_recovery': LaunchConfiguration('motion_recovery').perform(context) == 'true',
+                              'oak_rectified': LaunchConfiguration('oak_rectified').perform(context) == 'true'}],
                  additional_env={'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'})]
 
 
@@ -35,6 +37,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('vins_config', default_value=str(config)),
         DeclareLaunchArgument('mode', default_value='vio', choices=['vio', 'stereo']),
+        DeclareLaunchArgument('motion_recovery', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('oak_rectified', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         GroupAction(condition=IfCondition(LaunchConfiguration('camera')), actions=[
             SetRemap(src='/robot_description', dst='/oak/robot_description'),

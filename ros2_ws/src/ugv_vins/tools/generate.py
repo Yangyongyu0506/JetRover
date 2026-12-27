@@ -67,8 +67,8 @@ use_gpu_ceres: 0
 estimate_extrinsic: 0
 {matrix(0,M)}{matrix(1,M@left_right)}
 multiple_thread: 1
-max_cnt: 120
-min_dist: 20
+max_cnt: {160 if vio else 120}
+min_dist: {14 if vio else 20}
 freq: 12
 F_threshold: 1.0
 show_track: 0

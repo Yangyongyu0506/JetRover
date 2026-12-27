@@ -44,22 +44,24 @@ source ros2_ws/install/setup.bash
 
 ## VINS 启动与故障恢复
 
-三路启动和 `oak_vins.launch.py mode:=vio` 默认启用 `rover_guard`。启动时保持底盘静止并让双目看到有纹理的场景。相机开始送帧后，程序等待至少 0.6 秒平稳 IMU，建立双目窗口，再连续检查 8 帧解算结果。通常约 2 秒后才开始发布。听到初始化提示再行驶。直接运行 `vins_node` 需另加 `--ros-args -p rover_guard:=true`。纯双目模式不启用这套检查。
+三路启动和 `oak_vins.launch.py mode:=vio` 默认启用 `rover_guard`。启动时保持底盘静止并让双目看到有纹理的场景。程序检查至少 0.6 秒平稳 IMU 与连续低光流双目帧，再验证 8 帧解算结果。听到初始化提示再行驶。直接运行 `vins_node` 时需另加 `--ros-args -p rover_guard:=true -p oak_rectified:=true`。纯双目模式不启用这套检查。
 
 ```bash
 source ros2_ws/install/setup.bash
 ros2 topic echo /vins/health --once
 ```
 
-`record.sh` 会录制 `/vins/health`。消息为 JSON 格式的 `std_msgs/String`，含状态、原因、估计器代次 `epoch`、跟踪数、双目匹配数、剔除数、按 VINS 归一化焦距折算的平均重投影误差、速度和 IMU 偏置范数。
+`record.sh` 会录制 `/vins/health`。消息为 JSON 格式的 `std_msgs/String`，含状态、原因、代次 `epoch`、运动初始化标志 `motion_bootstrap`、当前帧双目内点数 `current_inliers`、跟踪数、双目匹配数、剔除数、平均重投影误差、速度和 IMU 偏置范数。
 
 | state | 含义与处理 |
 |---|---|
-| waiting | 正在等待静止窗口、验证解算、等待积压消退或视觉跟踪偏弱。保持静止，检查光照与遮挡。 |
+| waiting | 等待合格双目和 IMU 窗口、验证新解或暂停弱跟踪输出。持续等待时停车并检查光照和遮挡。 |
 | tracking | 校验通过，输出优化位姿和 IMU 预测。 |
-| reset | 状态、传感器或求解异常，停止输出并重新初始化。停车后等待 tracking 恢复。 |
+| reset | 旧代次结束，暂停输出并重新初始化。下游清除视觉增量参考。 |
 
-平均重投影误差超过 3 像素、跟踪点或双目匹配不足、剔除点过多时，跳过该帧并暂停预测。下一帧合格即可恢复，连续三帧不合格则重置。
+跟踪变弱时，优化解和预测一起暂停。单帧异常后可在下一帧恢复。连续弱帧须通过多帧复核和运动连续性检查。长时间丢失或连续三帧几乎没有视觉约束时重置。短暂失锁后可在低动态运动中用近期重力和陀螺偏置、双目 PnP 与陀螺增量重新初始化，失败则继续等待。此过程只使用 OAK 双目与 IMU。
+
+用 `./ros2_ws/scripts/run.sh motion_recovery:=false` 限制为静止重启。另可传 `oak_rectified:=false` 关闭校正双目前端增强。适用条件与故障注入见 [VINS 恢复说明](ros2_ws/src/ugv_vins/RECOVERY.md)。
 
 预测距离最近优化时刻超过 250 ms 时暂停，视觉持续中断超过 1 秒或后端测量间隔超过 400 ms 时重置。IMU 间隔超过 80 ms、非法测量或估计速度超过 2 m/s 也会触发重置。这些阈值针对本车。保护不会控制电机，传感器完全断流时仍需检查消息新鲜度。
 
@@ -72,7 +74,24 @@ cd ros2_ws
 colcon test --packages-select vins
 colcon test-result --test-result-base build/vins --verbose
 python3 src/ugv_vins/tools/test_recovery.py ../data/drive_tests/20261227-223043-timing_01
+python3 src/ugv_vins/tools/test_recovery.py --motion ../data/drive_tests/20261227-231219-vins_reliability_01
 ```
+
+在 `ros2_ws` 下重算完整录包。回放只读取校正双目与 OAK IMU，以原速在独立本机 ROS 域及命名空间中执行。无需启动 `run.sh`。每次指定新目录，保留配置、内存采样、消息计数和输出包。对照时按原底盘时钟统计运动期间有同帧健康状态且不超过 160 ms 的优化解。该比例衡量测量时间覆盖，无法代表实机接收延迟。
+
+```bash
+source install/setup.bash
+bag=../data/drive_tests/20261227-231219-vins_reliability_01
+out=$(mktemp -d ../data/vio-check-XXXXXX)
+python3 scripts/replay_vins.py "$bag" --output "$out/full"
+python3 scripts/compare_recovery.py "$bag" "$out/full/results"
+# 只在回放时将第 365–370 秒的左右图像置黑，保留 IMU
+python3 scripts/replay_vins.py "$bag" --start 335 --end 425 \
+  --blackout 365 370 --output "$out/masked"
+python3 scripts/compare_recovery.py "$bag" "$out/masked/results" --start 335 --end 425
+```
+
+旧包没有 `/vins/health` 时用 `--replays-only` 跳过原视觉输出。局部回放的 `--start` 和 `--end` 只限定比较脚本的运动覆盖统计，位姿数量和间隔描述各自的完整输出流。
 
 ## 里程计时间对齐
 
@@ -128,6 +147,24 @@ ros2 run ugv_bringup speaker_node --ros-args -p auto_announce:=false
 
 ## 离线里程计融合对照
 
+### 自适应增量融合
+
+每条有效底盘反馈产生一次输出。RF2O 和 VINS 按测量时刻计算车体增量，在短历史窗口中校正并重积分。视觉质量取决于健康状态及当前帧约束，激光质量结合前向近场遮挡、无效回波、几何分布和扫描重叠。程序按到达顺序处理，不等待三路齐全。输出为离线实验文件，未接管车体 TF 或在线控制。
+
+```bash
+cd ~/UGV_Rover/ros2_ws
+source install/setup.bash
+bag=../data/drive_tests/20261227-231219-vins_reliability_01
+out=$(mktemp -d ../data/odom-check-XXXXXX)
+ros2 run ugv_localization adaptive_fusion "$bag" --output "$out/observed"
+python3 scripts/evaluate_adaptive.py "$out/observed"
+python3 scripts/stress_adaptive.py --seeds 5 --output "$out/stress.csv"
+```
+
+在 `trajectory.csv` 对比底盘、固定权重和自适应轨迹。用 `updates.csv` 的 `gain_x`、`gain_y`、`gain_yaw` 检查各轴实际增益。替换重算 VINS 时，选择映射到原包的回放接收时间或显式指定假设延迟，详见 [离线融合说明](ros2_ws/src/ugv_localization/README.md)。
+
+### 旧版 EKF 对照
+
 在 Jetson 上使用以下命令。脚本直接读取 rosbag2 的 SQLite 数据，无需连接硬件，不启动控制节点或发布 `/cmd_vel`。
 
 ```bash
@@ -164,7 +201,7 @@ bags=(../data/drive_tests/20261227-20*-fused_*)
 | [rf2o_laser_odometry](https://github.com/Yangyongyu0506/rf2o_laser_odometry/tree/jetrover) | 适配 LD06 可变点数、静态 TF 与车体速度，发布 /odom/laser |
 | [VINS-Fusion-ROS2](https://github.com/Yangyongyu0506/VINS-Fusion-ROS2/tree/jetrover)、ugv_vins | OAK 双目和 IMU，发布 /vins/odometry 和 /vins/imu_propagate |
 | ugv_odom | 三路联合启动，含 tools/verify_bag.py 和独立仿真测试 tools/test_rf2o.py |
-| ugv_localization | 离线 EKF 对照评估，读取已录制的里程计 |
+| ugv_localization | 按接收顺序离线评估自适应增量融合、固定权重和 EKF |
 | ugv_slam、ugv_nav | 建图与导航，单独部署 |
 
 轮式独占 odom → base_footprint 动态 TF。激光位姿为 laser_odom → base_footprint。VINS 位姿为 vins_world → vins_body，参考点在 OAK IMU，平移按 RGB 光心近似。比较前要换算车体参考点、对齐起点和时间戳。VINS 没有填充角速度和有效协方差。
