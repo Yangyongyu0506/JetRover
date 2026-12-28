@@ -1,6 +1,9 @@
 # Values are engineering priors for this rover, not calibrated probabilities.
 camera: '1944301041C9067E00'
+# Legacy positive angular increment used publication time. Preserve old recordings.
 offset_ms: {base: 0, laser: -75, vins: 15}
+# First-ray LD06 to /odom/raw, fitted on ld_clock_01 and ld_drive_01 (ms).
+first_ray_laser_ms: 80
 # Component-wise maximum shares [forward, lateral, yaw]. Wheel retains the rest.
 gain:
   laser: [0.52, 0.32, 0.04]

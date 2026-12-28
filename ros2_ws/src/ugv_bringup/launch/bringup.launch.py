@@ -80,6 +80,7 @@ def generate_launch_description():
             {"port_name": LaunchConfiguration("lidar_port")},
             {"port_baudrate": 230400},
             {"laser_scan_dir": True},
+            {"acquisition_order": True},
             {"enable_angle_crop_func": False},
             {"angle_crop_min": 135.0},
             {"angle_crop_max": 225.0},

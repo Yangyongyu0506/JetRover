@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 from contextlib import closing
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -63,6 +64,18 @@ def stop_node(proc):
             raise
 
 
+def check_deadline(args, target, elapsed, topic, stage):
+    """Do not feed a burst of backlogged frames into the estimator."""
+    delay_ms = (time.monotonic_ns() - target) * 1e-6
+    if delay_ms > args.max_lateness_ms:
+        failure = dict(topic=topic, stage=stage, bag_elapsed_s=elapsed,
+                       delay_ms=delay_ms, limit_ms=args.max_lateness_ms)
+        (args.output/'input_failure.json').write_text(json.dumps(failure, indent=2))
+        raise RuntimeError(f'Replay fell behind by {delay_ms:.1f} ms at {elapsed:.3f} s. '
+                           'Use a new output folder and retry with lower host load.')
+    return delay_ms
+
+
 def replay(node, args, meta, origin, start, stop, writer):
     ns = f'/replay_{os.getpid()}'
     pubs = {key: node.create_publisher(kind, ns+key, qos_profile_sensor_data)
@@ -118,9 +131,11 @@ def replay(node, args, meta, origin, start, stop, writer):
                     rclpy.spin_once(node, timeout_sec=min(.05, wait*1e-9))
                     if proc.poll() is not None:
                         raise RuntimeError('VINS exited early. See run.log')
+                elapsed = (ns_rx-origin)*1e-9
+                check_deadline(args, target, elapsed, topic, 'before_publish')
                 pubs[topic].publish(blob)
                 counts[topic] += 1
-                delay = (time.monotonic_ns()-target)*1e-6
+                delay = check_deadline(args, target, elapsed, topic, 'after_publish')
                 worst_ms = max(worst_ms, delay)
                 if ns_rx >= next_log:
                     info = Path(f'/proc/{proc.pid}/status').read_text().splitlines()
@@ -150,10 +165,14 @@ def main():
     parser.add_argument('--domain', type=int, default=87, help='Isolated ROS domain, 1–101')
     parser.add_argument('--start', type=float, default=0.)
     parser.add_argument('--end', type=float)
+    parser.add_argument('--max-lateness-ms', type=float, default=150.,
+                        help='Abort when an input misses its original schedule by this much')
     parser.add_argument('--blackout', nargs=2, type=float, metavar=('FROM', 'TO'),
                         help='Zero both images during this sensor-time interval in bag seconds')
     parser.add_argument('--static-only', action='store_true', help='Disable moving reinitialization')
     args = parser.parse_args()
+    if not math.isfinite(args.max_lateness_ms) or args.max_lateness_ms <= 0:
+        parser.error('Expected a positive finite --max-lateness-ms')
     args.bag, args.output = args.bag.resolve(), args.output.resolve()
     meta = yaml.safe_load((args.bag/'metadata.yaml').read_text())['rosbag2_bagfile_information']
     types = {t['topic_metadata']['name']: t['topic_metadata']['type']
@@ -171,6 +190,8 @@ def main():
     start = origin + round(args.start*1e9)
     stop = origin + (duration+1 if args.end is None else round(end*1e9))
     args.output.mkdir(parents=True, exist_ok=False)
+    stage = args.output/'incomplete'
+    stage.mkdir()
     for name in ('left.yaml', 'right.yaml'):
         shutil.copyfile(args.config/name, args.output/name)
     settings = (args.config/'vio.yaml').read_text()
@@ -182,7 +203,7 @@ def main():
     node = rclpy.create_node('oak_replay_'+str(os.getpid()))
     writer = bag.SequentialWriter()
     try:
-        writer.open(bag.StorageOptions(uri=str(args.output/'results'), storage_id='sqlite3'),
+        writer.open(bag.StorageOptions(uri=str(stage/'results'), storage_id='sqlite3'),
                     bag.ConverterOptions('', ''))
         counts = replay(node, args, meta, origin, start, stop, writer)
     finally:
@@ -190,7 +211,10 @@ def main():
         if rclpy.ok():
             rclpy.shutdown()
         del writer
+    # Keep incomplete runs out of the normal path used for downstream scoring.
     (args.output/'counts.json').write_text(json.dumps(counts, indent=2))
+    (stage/'results').rename(args.output/'results')
+    stage.rmdir()
     print(json.dumps(counts, indent=2))
 
 

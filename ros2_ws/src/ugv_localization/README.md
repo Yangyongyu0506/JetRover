@@ -35,7 +35,7 @@ python3 -m pytest -q src/ugv_localization/test
 
 ### 时间、坐标和增量
 
-每条有效 `/odom/raw` 驱动一次预测和输出。消息按 SQLite 接收时间排序，同一时间按记录序号排序。雷达和视觉不相互等待。程序将 RF2O 和 VINS 优化解的时间戳分别补偿 −75 ms 和 +15 ms。这里使用 `/vins/odometry`，不重复计入高频预测或原始 IMU。其他相机可传入 `--rectified` 与 `--settings`。静态 TF 与外参必须在相应观测使用前可用。
+每条有效 `/odom/raw` 驱动一次预测和输出。消息按 SQLite 接收时间排序，同一时间按记录序号排序。雷达和视觉不相互等待。两种离线程序均按每个录包中 `base_lidar_link` 的 `/scan` 选择 RF2O 补偿。新版负角增量按首束时间加 `first_ray_laser_ms`（本车实测 +80 ms）。旧版正角增量沿用 `offset_ms.laser`（−75 ms）。缺少扫描时沿用旧配置并在诊断中标记 `unobserved`，混合两种扫描顺序时停止处理该包。VINS 优化解使用 +15 ms。这里使用 `/vins/odometry`，不重复计入高频预测或原始 IMU。其他相机可传入 `--rectified` 与 `--settings`。静态 TF 与外参必须在相应观测使用前可用。
 
 每路增量均在 `base_footprint` 的区间中点方向表达。只在同一代次内相减，不直接混合绝对坐标。对延迟到达的观测，先从已收到的底盘历史插值得到相同时间区间的运动，再将辅助与底盘的增量差乘以逐轴增益，按时间重叠比例分摊到最近约 0.65 秒的底盘增量中。重积分到当前时刻，修正结果在之后的底盘输出生效。已写出的行不会改动。该方法是有限历史的增量互补融合，不提供 EKF 协方差。若底盘断流，程序不外推新的高频输出。
 
@@ -99,7 +99,7 @@ colcon test --packages-select ugv_localization --python-testing pytest
 colcon test-result --verbose
 ```
 
-可通过 `--config` 指定另一份 YAML。默认 `config/offline.yaml` 直接把偏移量加到消息头时间上。以底盘为参考，RF2O 提前 75 ms，VINS 推迟 15 ms。这是基于本车旧数据的运动相关性初值，不能代替传感器时钟标定。换相机或标定时请同时指定 `--rectified /path/to/rectified.json --settings /path/to/settings.yaml`，以后者中的 `body_T_cam0` 和包内 TF 复原 VINS 至底盘外参。
+可通过 `--config` 指定另一份 YAML。默认 `config/offline.yaml` 直接把偏移量加到消息头时间上。RF2O 按上述扫描顺序选择偏移，`--no-offsets` 会同时关闭两种激光补偿与视觉补偿。实际生效值见 `diagnostics.json` 中的 `config.laser_header` 和 `config.offset_ms`。新驱动的实车复测步骤见 [ugv_odom](../ugv_odom/README.md)。换相机或标定时请同时指定 `--rectified /path/to/rectified.json --settings /path/to/settings.yaml`，以后者中的 `body_T_cam0` 和包内 TF 复原 VINS 至底盘外参。
 
 ### 算法与输出
 

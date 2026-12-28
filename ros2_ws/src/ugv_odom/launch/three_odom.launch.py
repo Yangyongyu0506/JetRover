@@ -38,7 +38,8 @@ def generate_launch_description():
         DeclareLaunchArgument('oak_rectified', default_value='true', choices=['true', 'false'],
                               description='Enable OAK rectified stereo feature checks'),
         DeclareLaunchArgument('align_odom', default_value='true'),
-        DeclareLaunchArgument('laser_offset_ms', default_value='-75.0'),
+        DeclareLaunchArgument('laser_offset_ms', default_value='80.0',
+                              description='Add to the LD06 first-ray stamp to match chassis yaw (ms).'),
         DeclareLaunchArgument('prediction_offset_ms', default_value='25.0'),
         DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
         # Bringup owns the serial port, LD06 and the calibrated static transforms.

@@ -19,10 +19,23 @@ def read(path):
     if meta['storage_identifier'] != 'sqlite3' or meta.get('compression_format'):
         raise ValueError('Expected an uncompressed SQLite3 bag')
     data = {topic: [] for topic in RAW + ALIGNED}
+    signs = set()
     for filename in meta['relative_file_paths']:
         db = sqlite3.connect((path / filename).resolve().as_uri() + '?mode=ro', uri=True)
         try:
             for i, name, kind in db.execute('SELECT id,name,type FROM topics'):
+                if name == '/scan' and kind == 'sensor_msgs/msg/LaserScan':
+                    # Same little-endian CDR as below. Skip the padded frame ID.
+                    for (raw,) in db.execute(
+                            'SELECT substr(data,1,128) FROM messages WHERE topic_id=?', (i,)):
+                        if raw[:2] != b'\x00\x01':
+                            raise ValueError('Expected little-endian CDR')
+                        size, = struct.unpack_from('<I', raw, 12)
+                        if raw[16:16+size] == b'base_lidar_link\x00':
+                            start = 16 + ((size+3)//4)*4
+                            increment, = struct.unpack_from('<f', raw, start+8)
+                            signs.add(increment < 0)
+                    continue
                 if name not in data:
                     continue
                 if kind != 'nav_msgs/msg/Odometry':
@@ -37,10 +50,15 @@ def read(path):
                     data[name].append((arrival, sec*10**9+nsec))
         finally:
             db.close()
+    if len(signs) > 1:
+        raise ValueError("Mixed LD06 scan clock conventions in one recording")
+    data["first_ray"] = True in signs
     return data
 
 
-def check(data, max_age_ms, require_aligned, laser_offset_ms=-75.):
+def check(data, max_age_ms, require_aligned, laser_offset_ms=None):
+    if laser_offset_ms is None:
+        laser_offset_ms = 80. if data.get("first_ray") else -75.
     ok = True
     topics = RAW
     if require_aligned or any(data[k] for k in ALIGNED):
@@ -60,6 +78,7 @@ def check(data, max_age_ms, require_aligned, laser_offset_ms=-75.):
         if min(gap) <= 0 or min(age) < -50 or np.percentile(age, 99) > max_age_ms:
             ok = False
     if ALIGNED[0] in topics:
+        print(f'Expected laser correction {laser_offset_ms:+g} ms')
         sets = [{t for _, t in data[k]} for k in ALIGNED]
         matched = set.intersection(*sets)
         laser = {t + round(laser_offset_ms*1e6) for _, t in data['/odom/laser']}
@@ -75,7 +94,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bag', type=Path)
     parser.add_argument('--max-age-ms', type=float, default=250.)
-    parser.add_argument('--laser-offset-ms', type=float, default=-75.)
+    parser.add_argument('--laser-offset-ms', type=float,
+                        help='Override automatic selection from the LD06 scan order')
     parser.add_argument('--require-aligned', action='store_true')
     args = parser.parse_args()
     ok = check(read(args.bag), args.max_age_ms, args.require_aligned, args.laser_offset_ms)

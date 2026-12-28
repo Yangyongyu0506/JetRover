@@ -109,3 +109,15 @@ def test_base_yaw_preserves_turns_with_irregular_intervals():
     out = run(t, events, cfg)
     np.testing.assert_allclose(out[:, 2], h-h[0], atol=1e-10)
     np.testing.assert_allclose(out[:, :2], 0.)
+
+
+def test_laser_clock_is_resolved_per_bag():
+    cfg = deepcopy(CFG)
+    newer = offline.clock_config(cfg, 'first_ray')
+    assert newer['offset_ms']['laser'] == 80
+    assert newer['offset_ms']['vins'] == 15
+    for kind in ('publication', 'unobserved'):
+        assert offline.clock_config(cfg, kind)['offset_ms']['laser'] == -75
+    assert cfg == CFG
+    custom = dict(offset_ms=dict(base=0, laser=0, vins=0))
+    assert offline.clock_config(custom, 'first_ray')['offset_ms']['laser'] == 0

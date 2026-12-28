@@ -65,7 +65,7 @@ def sample(history, t, max_gap):
 
 
 class Alignment:
-    def __init__(self, laser_ms=-75., prediction_ms=25., max_age_ms=250.):
+    def __init__(self, laser_ms=80., prediction_ms=25., max_age_ms=250.):
         self.offset = {'base': 0, 'laser': round(laser_ms*MS),
                        'vins': round(prediction_ms*MS), 'optimized': 0}
         self.max_age = round(max_age_ms*MS)
@@ -126,7 +126,7 @@ class TimeAligner(Node):
     def __init__(self):
         super().__init__('odom_time_aligner')
         self.align = Alignment(
-            self.declare_parameter('laser_offset_ms', -75.).value,
+            self.declare_parameter('laser_offset_ms', 80.).value,
             self.declare_parameter('prediction_offset_ms', 25.).value,
             self.declare_parameter('max_age_ms', 250.).value)
         self.outputs = {k: self.create_publisher(Odometry, 'odom/aligned/'+k, 2)

@@ -31,7 +31,7 @@ def test_interpolation():
 
 
 def test_common_timestamp_and_no_republication():
-    fit = Alignment()
+    fit = Alignment(laser_ms=-75.)
     for src, t in [('optimized', 870), ('base', 920), ('vins', 895), ('base', 940)]:
         assert fit.feed(src, msg(t), 1000*MS) is None
     scan = msg(1000)
@@ -45,7 +45,7 @@ def test_common_timestamp_and_no_republication():
 
 
 def test_stale_optimizer_and_bad_data():
-    fit = Alignment()
+    fit = Alignment(laser_ms=-75.)
     for src, t in [('optimized', 600), ('base', 925), ('vins', 900), ('laser', 1000)]:
         assert fit.feed(src, msg(t), 1000*MS) is None
     assert 'optimized' not in fit.last
@@ -59,7 +59,7 @@ def test_stale_optimizer_and_bad_data():
 
 def test_divergent_vins_clears_visual_history():
     for source in ('optimized', 'vins'):
-        fit = Alignment()
+        fit = Alignment(laser_ms=-75.)
         fit.feed('optimized', msg(860), 1000*MS)
         fit.feed('vins', msg(895), 1000*MS)
         bad = msg(910)
@@ -67,3 +67,19 @@ def test_divergent_vins_clears_visual_history():
         assert fit.feed(source, bad, 1000*MS) is None
         assert not fit.history['vins']
         assert 'optimized' not in fit.last
+
+
+def test_first_ray_uses_one_positive_offset():
+    fit = Alignment()
+    for src, t in [('optimized', 980), ('base', 1060), ('vins', 1050), ('base', 1080)]:
+        assert fit.feed(src, msg(t), 1090*MS) is None
+    scan = msg(1000)
+    assert fit.feed('laser', scan, 1115*MS) is None
+    out = fit.feed('vins', msg(1060), 1116*MS)
+    assert set(out) == {'base', 'laser', 'vins'}
+    assert all(stamp(x) == 1080*MS for x in out.values())
+    assert stamp(scan) == 1000*MS
+    assert fit.feed('laser', scan, 1117*MS) is None
+    # Reject stale raw messages even if adding the offset would hide their age.
+    assert fit.feed('laser', msg(1100), 1360*MS) is None
+    assert fit.pending is None

@@ -42,6 +42,36 @@ def body_to_footprint(edges, rectified, settings):
     return imu_left @ np.linalg.inv(base_left)
 
 
+def scan_profiles(path, meta):
+    """Detect this rover's scan convention without inspecting motion or fitting it."""
+    from rclpy.serialization import deserialize_message
+    from sensor_msgs.msg import LaserScan
+
+    profiles = set()
+    for filename in meta['relative_file_paths']:
+        db = sqlite3.connect((path/filename).resolve().as_uri() + '?mode=ro', uri=True)
+        try:
+            query = ('SELECT data FROM messages WHERE topic_id IN '
+                     "(SELECT id FROM topics WHERE name='/scan' AND type='sensor_msgs/msg/LaserScan')")
+            for blob, in db.execute(query):
+                m = deserialize_message(blob, LaserScan)
+                if m.header.frame_id == 'base_lidar_link':
+                    profiles.add('first_ray' if m.angle_increment < 0 else 'publication')
+        finally:
+            db.close()
+    if len(profiles) > 1:
+        raise ValueError('Mixed LD06 scan clocks in one recording')
+    return next(iter(profiles), 'unobserved')
+
+
+def clock_config(cfg, profile):
+    """Choose per bag, keeping the input config unchanged across batch runs."""
+    offsets = cfg['offset_ms'].copy()
+    if profile == 'first_ray' and 'first_ray_laser_ms' in cfg:
+        offsets['laser'] = cfg['first_ray_laser_ms']
+    return dict(cfg, offset_ms=offsets, laser_header=profile)
+
+
 def read_bag(path):
     from nav_msgs.msg import Odometry
     from rclpy.serialization import deserialize_message
@@ -53,6 +83,7 @@ def read_bag(path):
     origin = int(meta['starting_time']['nanoseconds_since_epoch'])
     rows = {s: [] for s in TOPICS.values()}
     counts = {s: dict(invalid=0, wrong_frame=0, non_increasing=0) for s in rows}
+    counts['laser']['scan_profile'] = scan_profiles(path, meta)
     edges = {}
     query = """SELECT t.name,t.type,m.data FROM messages m JOIN topics t ON m.topic_id=t.id
                WHERE t.name IN (?,?,?,?) ORDER BY m.id"""
@@ -100,6 +131,7 @@ def poses(samples, extrinsic):
 
 def analyze(path, out, cfg, rectified, settings):
     origin, rows, edges, counts = read_bag(path)
+    cfg = clock_config(cfg, counts['laser'].get('scan_profile', 'unobserved'))
     out.mkdir(parents=True, exist_ok=False)
     diag = dict(bag=path.name, origin_ns=origin, config=cfg, sources=counts)
     try:
@@ -169,6 +201,7 @@ def main():
     cfg['base_yaw_only'] = args.base_yaw_only
     if args.no_offsets:
         cfg['offset_ms'] = dict.fromkeys(TOPICS.values(), 0)
+        cfg.pop('first_ray_laser_ms', None)
     rectified = args.rectified or config('ugv_oak') / cfg['camera'] / 'rectified.json'
     failed = False
     for bag in args.bags:

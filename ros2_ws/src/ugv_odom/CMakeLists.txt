@@ -6,5 +6,6 @@ install(PROGRAMS tools/time_aligner.py DESTINATION lib/${PROJECT_NAME} RENAME ti
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_time_aligner tools/test_time_aligner.py)
+  ament_add_pytest_test(test_estimate_rf2o_offset tools/test_estimate_rf2o_offset.py)
 endif()
 ament_package()

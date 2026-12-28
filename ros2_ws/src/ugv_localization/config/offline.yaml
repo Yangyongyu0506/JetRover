@@ -1,5 +1,8 @@
 # Add to header.stamp. Calibrated against base yaw-rate motion, not bag arrival.
+# Legacy positive angular increment used publication time. Preserve old recordings.
 offset_ms: {base: 0, laser: -75, vins: 15}
+# First-ray LD06 to /odom/raw, fitted on ld_clock_01 and ld_drive_01 (ms).
+first_ray_laser_ms: 80
 # Initial hypotheses only. Body-frame velocity standard deviations, m/s, m/s, rad/s.
 # Base vy = 0 is a soft nonholonomic constraint. VINS contributes linear velocity only.
 sigma:

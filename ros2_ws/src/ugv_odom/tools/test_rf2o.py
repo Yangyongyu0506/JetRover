@@ -22,8 +22,10 @@ m.transform.rotation.w = math.cos(1.5708 / 2)
 tf.sendTransform(m)
 pub = n.create_publisher(LaserScan, '/scan', 5)
 poses = []
+stamps = []
 
 def result(o):
+    stamps.append(o.header.stamp.sec*10**9 + o.header.stamp.nanosec)
     p, q = o.pose.pose.position, o.pose.pose.orientation
     poses.append([p.x, p.y, 2*math.atan2(q.z,q.w),o.twist.twist.linear.x,o.twist.twist.linear.y,o.twist.twist.angular.z])
 
@@ -48,6 +50,14 @@ for i in range(55):
     scan.angle_min,scan.angle_max = 0., 2*math.pi
     scan.angle_increment = 2*math.pi/(k-1)
     scan.range_min,scan.range_max = .02,25.
+    # Same scene in alternate old (increasing angle) and new (time-ordered)
+    # LD06 messages. RF2O must never reflect the motion or restamp it.
+    if i % 2:
+        scan.angle_min, scan.angle_max = scan.angle_max, scan.angle_min
+        scan.angle_increment = -scan.angle_increment
+        ranges = ranges[::-1]
+    scan.scan_time = 0.1
+    scan.time_increment = .1/(k-1)
     scan.ranges = ranges.tolist()
     pub.publish(scan)
     spin(.055)
@@ -56,6 +66,8 @@ d = np.array(poses)
 print('poses',len(d))
 print('forward [x y yaw vx vy wz]',d[18])
 print('final [x y yaw vx vy wz]',d[-1])
+assert (np.diff(stamps) > 0).all()
+assert all((t-start) % 100000000 == 0 and start < t < start+5500000000 for t in stamps)
 assert len(d)>=50 and np.isfinite(d).all()
 assert np.max(np.abs(d[-1,:3]-[.4,0,.4]))<.055
 assert .14<d[18,3]<.26 and abs(d[18,4])<.035

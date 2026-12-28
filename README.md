@@ -22,6 +22,17 @@ sudo apt install alsa-utils libceres-dev libeigen3-dev libboost-all-dev libopenc
 source ros2_ws/install/setup.bash
 ```
 
+LD06、RF2O 和 VINS 的车载改动都已提交到各自的 `jetrover` 分支。主仓库固定具体提交，构建时无需应用补丁。更新前检查 `git status` 和子模块内的改动，然后在根目录执行以下命令。
+
+```bash
+git pull --ff-only
+git submodule sync --recursive
+git submodule update --init --recursive
+./ros2_ws/scripts/build_odom.sh
+```
+
+默认雷达端口为 `/dev/ttyACM0`。其他机器可用 `./ros2_ws/scripts/run.sh lidar_port:=/dev/ttyUSB0` 覆盖。单独启动 LD19 时也可传入同名参数。
+
 构建脚本默认使用两个编译任务，低内存机器可设置 `JOBS=1`。VINS 使用 Ceres CPU 求解器，直接读取 mono8。默认优先使用 Jetson 的 `/usr/local/lib/cmake/opencv4`，可用 `OpenCV_DIR` 指定其他位置。板载验证使用 Ceres 2.0、OpenCV 4.10、系统 DepthAI ROS 驱动 2.12.2。构建范围限于三路里程计及其车载依赖，跳过 depthai-ros 源码、global_fusion、loop_fusion 和导航组件。
 
 ## 运行与分包
@@ -51,7 +62,7 @@ source ros2_ws/install/setup.bash
 ros2 topic echo /vins/health --once
 ```
 
-`record.sh` 会录制 `/vins/health`。消息为 JSON 格式的 `std_msgs/String`，含状态、原因、代次 `epoch`、运动初始化标志 `motion_bootstrap`、当前帧双目内点数 `current_inliers`、跟踪数、双目匹配数、剔除数、平均重投影误差、速度和 IMU 偏置范数。
+`record.sh` 会录制 `/vins/health`。消息为 JSON 格式的 `std_msgs/String`，含状态、原因、代次 `epoch`、运动初始化标志 `motion_bootstrap`、当前帧有效内点数 `current_inliers`、跟踪数、双目匹配数、剔除数、平均重投影误差、速度和 IMU 偏置范数。
 
 | state | 含义与处理 |
 |---|---|
@@ -93,19 +104,23 @@ python3 scripts/compare_recovery.py "$bag" "$out/masked/results" --start 335 --e
 
 旧包没有 `/vins/health` 时用 `--replays-only` 跳过原视觉输出。局部回放的 `--start` 和 `--end` 只限定比较脚本的运动覆盖统计，位姿数量和间隔描述各自的完整输出流。
 
+回放输入晚于原定时刻超过 150 ms 时，脚本停止并写入 `input_failure.json`，避免集中补发积压图像。该门限由 `--max-lateness-ms` 设置，仅用于检查回放调度。成功后才会生成可供比较的 `results/`。异常退出时保留 `incomplete/` 供排查。
+
 ## 里程计时间对齐
 
-`run.sh` 默认启动 `time_aligner`。原始话题及 TF 保持原有语义，另以 RF2O 的频率发布同一测量时刻的三路 `nav_msgs/Odometry`。各路坐标系、原点及参考点仍然独立。节点不发布 TF，不接管控制。
+LD06 按采集顺序发布 `/scan`，角度递减，时间递增。时间戳为串口收包时间插值得到的首束时刻。RF2O 保留对应扫描时间，使用真实帧间隔计算速度。详见 [时间补偿与实车复测](ros2_ws/src/ugv_odom/README.md)。
+
+`run.sh` 默认启动 `time_aligner`，以 RF2O 的频率发布同一测量时刻的三路 `nav_msgs/Odometry`。各路坐标系、原点及参考点仍然独立。节点不发布 TF，不接管控制。
 
 | 对齐话题 | 数据来源 | 时间处理 |
 |---|---|---|
-| `/odom/aligned/laser` | `/odom/laser` | LD06 发布时刻减 75 ms，作为采样时刻 |
+| `/odom/aligned/laser` | `/odom/laser` | LD06 首束时刻加 80 ms，作为本车的对齐时刻 |
 | `/odom/aligned/base` | `/odom/raw` | 在采样时刻插值，最大跨度 60 ms |
 | `/odom/aligned/vins` | `/vins/imu_propagate` | IMU 时间加 25 ms 后插值，最大跨度 40 ms |
 
-偏移来自本车运动曲线拟合。VINS 优化位姿使用图像时间，离线补偿为 +15 ms。高频预测使用 IMU 时间，两者相差约 10 ms。处理对齐话题时不要再次补偿，也不要把预测和优化结果当成独立观测。插值保留邻近样本协方差，VINS 原始零协方差不能直接用作融合权重。
+雷达偏移取自本车转停与行驶录包的联合拟合，参考时钟为 `/odom/raw`。旧驱动按发布时刻打戳，回放到在线对齐节点时需传入 `laser_offset_ms:=-75.0`。VINS 优化位姿使用图像时间，离线补偿为 +15 ms。高频预测使用 IMU 时间，两者相差约 10 ms。处理对齐话题时不要再次补偿，也不要把预测和优化结果当成独立观测。插值保留邻近样本协方差，VINS 原始零协方差不能直接用作融合权重。
 
-同步输出约 10 Hz。任一路缺少插值区间、优化位姿超过 250 ms 未更新或样本过旧时跳过该组。VINS 优化或预测的三维线速度非有限或超过本车 2 m/s 上限时，清空视觉插值缓存并等待有效更新。原始话题保留异常值供诊断。通过 `run.sh align_odom:=false` 关闭对齐，或传入 `laser_offset_ms:=-75.0 prediction_offset_ms:=25.0` 调整偏移。
+同步输出约 10 Hz。任一路缺少插值区间、优化位姿超过 250 ms 未更新或样本过旧时跳过该组。VINS 优化或预测的三维线速度非有限或超过本车 2 m/s 上限时，清空视觉插值缓存并等待有效更新。原始话题保留异常值供诊断。通过 `run.sh align_odom:=false` 关闭对齐，或传入 `laser_offset_ms:=80.0 prediction_offset_ms:=25.0` 调整偏移。
 
 `record.sh` 对上述里程计采用短队列、尽力传输，拥塞时可能丢帧。录制结束后运行以下检查。它显示消息到达频率、接收时间与原始或已校正时间戳的差值及最大帧间隔。默认 P99 超过 250 ms、时间倒退或录到的激光时间戳匹配率低于 95% 时返回非零。自定义激光偏移时同步指定 `--laser-offset-ms`。
 
@@ -177,7 +192,7 @@ bags=(../data/drive_tests/20261227-20*-fused_*)
 ./scripts/offline_fusion.sh "${bags[@]}" --base-yaw-only
 ```
 
-默认给 RF2O、VINS 时间戳分别加上 −75 ms、+15 ms。`--no-offsets` 关闭时间补偿。`--base-yaw-only` 让融合器只用底盘角速度，保留激光和视觉线速度。参数与算法见 [ugv_localization](ros2_ws/src/ugv_localization/README.md)。
+离线工具按本车 `/scan` 的角度方向选择 RF2O 补偿。首束时钟用 +80 ms，旧发布时钟用 −75 ms，VINS 优化解用 +15 ms。`--no-offsets` 关闭时间补偿。`--base-yaw-only` 让融合器只用底盘角速度，保留激光和视觉线速度。参数与算法见 [ugv_localization](ros2_ws/src/ugv_localization/README.md)。
 
 每次运行新建 `data/fusion_runs/` 下的独立目录。打开 `report.html` 查看轨迹，`metrics.csv` 汇总底盘原始轨迹、底盘 + RF2O 和底盘 + RF2O + VINS 的首尾差值。各包子目录含 `trajectory.csv` 和 `diagnostics.json`。新采集时将上面的目录参数换成实际录包路径。
 

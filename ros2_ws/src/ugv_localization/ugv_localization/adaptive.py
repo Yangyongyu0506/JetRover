@@ -16,7 +16,7 @@ from scipy.spatial.transform import Rotation
 import yaml
 
 from .incremental import Fusion, Observation
-from .offline import FRAMES, TOPICS, body_to_footprint, transform, xyz
+from .offline import FRAMES, TOPICS, body_to_footprint, clock_config, scan_profiles, transform, xyz
 from .quality import Scan, visual_score
 
 
@@ -205,6 +205,7 @@ def analyze(path, output, cfg, rectified, settings, replacement=None, delay_ms=N
     from tf2_msgs.msg import TFMessage
 
     meta = metadata(path)
+    cfg = clock_config(cfg, scan_profiles(path, meta))
     origin = int(meta['starting_time']['nanoseconds_since_epoch'])
     declared = {row['topic_metadata']['name'] for row in meta['topics_with_message_count']}
     topics = {k: 'nav_msgs/msg/Odometry' for k in TOPICS}
