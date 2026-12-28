@@ -57,9 +57,9 @@ class Step:
 class Consensus:
     """Compare three measured motions over the same past time window."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, limit=None):
         self.cfg = cfg
-        self.windows = {source: deque() for source in ('laser', 'vins')}
+        self.windows = {source: deque(maxlen=limit) for source in ('laser', 'vins')}
 
     def add(self, source, start, end, residual, reliability):
         window = self.windows[source]
@@ -104,22 +104,28 @@ class Consensus:
 class Fusion:
     """One irreversible output per base callback, delayed corrections in recent history."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, *, live=False):
         self.cfg = cfg
+        self.live = live
+        self.modes = ('adaptive',) if live else MODES
         self.gains = {k: np.asarray(cfg['gain'][k], float) for k in ('laser', 'vins')}
         if (any(g.shape != (3,) or not np.all(np.isfinite(g)) or min(g) < 0
                 for g in self.gains.values()) or max(sum(self.gains.values())) > 1):
             raise ValueError('Nominal gains must leave a nonnegative wheel share')
-        self.consensus = Consensus(cfg['consensus'])
+        self.consensus = Consensus(cfg['consensus'], limit=128 if live else None)
         self.peak = {k: np.asarray(cfg['consensus']['peak_gain'][k], float) for k in self.gains}
         if (any(g.shape != (3,) or not np.all(np.isfinite(g)) or np.any(g < self.gains[k])
                 for k, g in self.peak.items()) or max(sum(self.peak.values())) > 1):
             raise ValueError('Peak gains must dominate nominal gains and leave wheel share')
         self.stationary_since = None
-        self.history = deque()
+        # The time window normally holds ~34 steps at 50 Hz. Also cap by
+        # count so an input flood with tiny timestamp increments is bounded.
+        self.history = deque(maxlen=128 if live else None)
         self.previous = {}
         self.run = {}
-        self.updates = []
+        # The node drains decisions after every callback. Only CSV replay
+        # needs to keep every record and the five comparison trajectories.
+        self.updates = deque(maxlen=8) if live else []
         self.last = {}
         self.seen = {}
 
@@ -158,10 +164,13 @@ class Fusion:
         if error:
             self.reject('base', receipt, t, error)
             return None
-        steps = np.zeros((len(MODES), 3))
+        steps = np.zeros((len(self.modes), 3))
         poses = np.zeros_like(steps)
         if not self.history:
             self.stationary_since = t
+            if self.live:
+                # Match the existing odom origin even on a mid-run restart.
+                poses[:] = sample.pose
         else:
             past = self.history[-1]
             dt = t-past.stamp
@@ -185,7 +194,7 @@ class Fusion:
         while len(self.history) > 2 and self.history[1].stamp < cutoff:
             self.history.popleft()
         row = dict(time_s=t, receipt_s=receipt)
-        for mode, pose in zip(MODES, poses):
+        for mode, pose in zip(self.modes, poses):
             row.update({mode+'_'+axis: v for axis, v in zip(AXES, pose)})
         for k in self.gains:
             stamp, quality = self.last.get(k, (-float('inf'), 0.))
@@ -205,11 +214,16 @@ class Fusion:
     def _correct(self, start, end, source, residual, quality, actual):
         # Each interval is consumed once. A later correction from the other
         # sensor adds to the same raw-wheel baseline, never to a fused residual.
-        gain = self.gains[source]
-        weights = np.zeros((len(MODES), 3))
-        weights[MODES.index('fixed')] = gain
-        weights[MODES.index(source+'_only')] = weights[MODES.index('scored')] = gain*quality
-        weights[MODES.index('adaptive')] = actual
+        if self.live:
+            if not actual.any():
+                return
+            weights = actual
+        else:
+            gain = self.gains[source]
+            weights = np.zeros((len(MODES), 3))
+            weights[MODES.index('fixed')] = gain
+            weights[MODES.index(source+'_only')] = weights[MODES.index('scored')] = gain*quality
+            weights[MODES.index('adaptive')] = actual
         for i in range(1, len(self.history)):
             prior, step = self.history[i-1], self.history[i]
             if step.stamp <= start:
@@ -225,6 +239,8 @@ class Fusion:
         t, receipt = sample.stamp, sample.receipt
         row = dict(source=source, receipt_s=receipt, stamp_s=t, epoch=sample.epoch,
                    age_s=receipt-t, quality=0., **sample.details)
+        if self.live:
+            row['sensor_q'] = sample.quality
         self.updates.append(row)
         if error or not self.history or t > self.history[-1].stamp:
             self.clear(source)
@@ -263,6 +279,8 @@ class Fusion:
             row['overlap'] = support
             confidence = min(confidence, ramp(support, *self.cfg['laser']['overlap']))
         age = 1-ramp(max(receipt-t, old.receipt-old.stamp), *self.cfg['age_s'])
+        if self.live:
+            row.update(sensor_q=confidence, age_q=age)
         self.run[source] += dt
         warm = min(1., self.run[source]/self.cfg['recovery_s'])
         q = confidence*age*innovation*warm

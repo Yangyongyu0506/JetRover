@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run deterministic synthetic motion through the offline fusion callbacks."""
+"""Run deterministic synthetic motion through the rover fusion callbacks."""
 
 import argparse
 import csv
@@ -11,9 +11,9 @@ import yaml
 
 PACKAGE = Path(__file__).resolve().parents[1] / 'src' / 'ugv_localization'
 sys.path.insert(0, str(PACKAGE))
-from ugv_localization.adaptive import Associations
 from ugv_localization.incremental import MODES, Observation
 from ugv_localization.quality import Scan
+from ugv_localization.stream import Associations
 
 
 COVER = ('joint_cover', 'missing_front')
@@ -101,9 +101,8 @@ def samples(case, seed):
     return truth, sorted(events, key=lambda event: event[0])
 
 
-def evaluate(cfg, case, seed):
-    truth, events = samples(case, seed)
-    run = Associations(cfg, has_scan=True, has_health=True)
+def replay(cfg, case, events, live=False):
+    run = Associations(cfg, has_scan=True, has_health=True, live=live)
     rows = []
     for receipt, key, stamp, value in events:
         run.expire(receipt)
@@ -119,6 +118,18 @@ def evaluate(cfg, case, seed):
         raise ValueError(f'Lost a chassis output during {case}')
     if not np.array_equal([r['time_s'] for r in rows], TIME):
         raise ValueError('Output timestamps differ from the chassis clock')
+    return rows
+
+
+def evaluate(cfg, case, seed, check_live=False):
+    truth, events = samples(case, seed)
+    rows = replay(cfg, case, events)
+    if check_live:
+        live = replay(cfg, case, events, live=True)
+        for key in ('adaptive_x', 'adaptive_y', 'adaptive_yaw'):
+            # Every synthetic run starts at the odom origin.
+            if not np.allclose([r[key] for r in live], [r[key] for r in rows], rtol=0, atol=1e-10):
+                raise ValueError(f'{case}/{seed}: online {key} diverged from reference')
     for mode in MODES:
         p = np.array([[r[mode + '_' + axis] for axis in ('x', 'y', 'yaw')] for r in rows])
         if not np.isfinite(p).all():
@@ -135,6 +146,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=PACKAGE / 'config/adaptive.yaml')
     parser.add_argument('--seeds', type=int, default=5)
+    parser.add_argument('--check-live', action='store_true',
+                        help='Compare every live pose to the offline adaptive branch')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
     if args.seeds < 1 or args.output.exists():
@@ -142,7 +155,7 @@ def main():
     cfg = yaml.safe_load(args.config.read_text())
     data = []
     for case in CASES:
-        rows = [r for seed in range(args.seeds) for r in evaluate(cfg, case, seed)]
+        rows = [r for seed in range(args.seeds) for r in evaluate(cfg, case, seed, args.check_live)]
         data.extend(rows)
         mean = {k: np.mean([r['rmse_cm'] for r in rows if r['mode'] == k])
                 for k in ('base', 'fixed', 'adaptive')}

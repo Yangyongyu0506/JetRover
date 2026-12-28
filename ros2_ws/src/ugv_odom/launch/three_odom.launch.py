@@ -6,7 +6,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -38,6 +38,12 @@ def generate_launch_description():
         DeclareLaunchArgument('oak_rectified', default_value='true', choices=['true', 'false'],
                               description='Enable OAK rectified stereo feature checks'),
         DeclareLaunchArgument('align_odom', default_value='true'),
+        DeclareLaunchArgument('use_fusion', default_value='true', choices=['true', 'false'],
+                              description='Publish adaptive /odom/fused without any TF'),
+        DeclareLaunchArgument('fusion_config', default_value='',
+                              description='Optional path to adaptive.yaml'),
+        DeclareLaunchArgument('oak_rectified_json', default_value='',
+                              description='Optional rectified.json for the installed OAK'),
         DeclareLaunchArgument('laser_offset_ms', default_value='80.0',
                               description='Add to the LD06 first-ray stamp to match chassis yaw (ms).'),
         DeclareLaunchArgument('prediction_offset_ms', default_value='25.0'),
@@ -67,6 +73,17 @@ def generate_launch_description():
              condition=IfCondition(LaunchConfiguration('align_odom')),
              parameters=[{key: ParameterValue(LaunchConfiguration(key), value_type=float)
                           for key in ('laser_offset_ms', 'prediction_offset_ms')}]),
+        # Fusion consumes original measurements, independent of the aligned preview.
+        Node(package='ugv_localization', executable='online_fusion', output='screen',
+             condition=IfCondition(LaunchConfiguration('use_fusion')),
+             additional_env={'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'},
+             parameters=[{
+                 'config': ParameterValue(LaunchConfiguration('fusion_config'), value_type=str),
+                 'rectified': ParameterValue(LaunchConfiguration('oak_rectified_json'), value_type=str),
+                 'settings': PathJoinSubstitution([LaunchConfiguration('vins_config'), 'vio.yaml']),
+                 'laser_offset_ms': ParameterValue(LaunchConfiguration('laser_offset_ms'),
+                                                   value_type=float),
+             }]),
         # Only the VINS profile opens the OAK. It enables both mono streams and IMU.
         include('ugv_vins', 'oak_vins.launch.py', mode='vio', camera='true',
                 motion_recovery=LaunchConfiguration('motion_recovery'),

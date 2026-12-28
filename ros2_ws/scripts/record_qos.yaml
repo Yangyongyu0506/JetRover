@@ -17,6 +17,8 @@
   reliability: best_effort
   durability: volatile
 /odom/laser: *base
+/odom/fused: *base
+/odom/fusion_status: *base
 /odom/aligned/base: *base
 /odom/aligned/laser: *base
 /odom/aligned/vins: *base

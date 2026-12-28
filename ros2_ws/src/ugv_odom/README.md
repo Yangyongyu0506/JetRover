@@ -4,7 +4,7 @@
 
 - 本车的 LD06 顺时针扫描。驱动按采集顺序发布 `/scan`，角度从 2π 递减到 0，`time_increment` 为正。消费端按 `angle_min + i * angle_increment` 计算方位。内置计数器会回绕，首束时间由 Jetson 接收相邻串口包的系统时间插值估算，仍含传输延迟。
 - `scan_time` 表示相邻两圈首束的时间差。单圈跨度由该圈首末采样确定，丢掉一圈也不拉长下一圈的光束间隔。刷新率由雷达决定，驱动以 250 Hz 检查已完成的扫描。
-- RF2O 在 `ld06_grid:=true` 时接受两种角度顺序。原始 `/odom/laser` 沿用对应的 `/scan` 时间戳。在线节点仅在生成 `/odom/aligned/*` 时加一次 `laser_offset_ms`。该值描述激光运动与底盘航向的最佳时间对齐，不能用消息接收延迟直接代替。
+- RF2O 在 `ld06_grid:=true` 时接受两种角度顺序。原始 `/odom/laser` 沿用对应的 `/scan` 时间戳。对齐节点和[在线融合](../ugv_localization/README.md)分别读取原始话题，各自对首束时间加一次 `laser_offset_ms`。该值描述激光运动与底盘航向的最佳时间对齐，不能用消息接收延迟直接代替。两个节点可独立开关，使用 `align_odom:=false` 或 `use_fusion:=false`。
 
 ## 复测步骤
 

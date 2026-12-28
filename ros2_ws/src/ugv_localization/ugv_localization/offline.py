@@ -30,13 +30,29 @@ def transform(rotation, translation):
     return a
 
 
-def body_to_footprint(edges, rectified, settings):
-    """Return T_vins_body_base_footprint using recorded mounting TF and OAK calibration."""
+def camera_transforms(rectified, settings):
+    """Read fixed OAK transforms once, outside sensor callbacks."""
     rig = json.loads(rectified.read_text())['rect_left_to_rgb']
     block = settings.read_text().split('body_T_cam0:', 1)[1].split('body_T_cam1:', 1)[0]
-    imu_left = np.array(json.loads(re.search(r'data:\s*(\[.*?\])', block, re.S)[1])).reshape(4, 4)
+    data = json.loads(re.search(r'data:\s*(\[.*?\])', block, re.S)[1])
+    imu_left = np.array(data, dtype=float).reshape(4, 4)
     rgb_left = transform(rig['R'], rig['T_m'])
+    for matrix in (imu_left, rgb_left):
+        r = matrix[:3, :3]
+        if (not np.isfinite(matrix).all() or not np.allclose(matrix[3], [0., 0., 0., 1.])
+                or not np.allclose(r.T @ r, np.eye(3), atol=.001) or np.linalg.det(r) <= 0.):
+            raise ValueError('Invalid OAK rigid transform')
     optical = transform([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], [0, 0, 0])
+    return imu_left, optical, rgb_left
+
+
+def body_to_footprint(edges, rectified, settings):
+    return mounted_camera(edges, camera_transforms(rectified, settings))
+
+
+def mounted_camera(edges, calibration):
+    """Return T_vins_body_base_footprint using mounting TF and OAK calibration."""
+    imu_left, optical, rgb_left = calibration
     base_left = (edges['base_footprint', 'base_link'] @ edges['base_link', '3d_camera_link']
                  @ optical @ rgb_left)
     return imu_left @ np.linalg.inv(base_left)

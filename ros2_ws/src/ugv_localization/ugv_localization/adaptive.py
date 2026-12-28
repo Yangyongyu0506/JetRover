@@ -5,111 +5,17 @@ from collections import Counter
 from heapq import merge
 import csv
 import json
-from math import atan2, hypot, isfinite
+from math import isfinite
 from pathlib import Path
-import re
 import sqlite3
 import sys
 
-import numpy as np
-from scipy.spatial.transform import Rotation
 import yaml
 
-from .incremental import Fusion, Observation
-from .offline import FRAMES, TOPICS, body_to_footprint, clock_config, scan_profiles, transform, xyz
-from .quality import Scan, visual_score
-
-
-HEALTH = '/vins/health'
-SCAN = '/scan'
-EXTRINSICS = '/tf_static'
-
-
-class Associations:
-    """Match each auxiliary pose to its own quality, independent of callback order."""
-
-    def __init__(self, cfg, has_scan, has_health):
-        self.fusion = Fusion(cfg)
-        self.enabled = dict(laser=has_scan, vins=has_health)
-        self.pending = {}
-        self.metrics = {}
-        self.epoch = None
-        self.last_health = -float('inf')
-
-    def invalidate(self, source, receipt, stamp, reason, epoch=None):
-        self.metrics.pop(source, None)
-        self.pending.pop(source, None)
-        self.fusion.reject(source, receipt, stamp, reason, epoch)
-
-    def _match(self, source):
-        pose = self.pending.get(source)
-        info = self.metrics.get(source)
-        if pose is None or info is None or abs(pose.stamp-info.stamp) > .002:
-            return
-        # Never make a correction visible before both messages arrived.
-        pose.receipt = max(pose.receipt, info.receipt)
-        pose.quality, pose.epoch = info.quality, info.epoch
-        pose.scan, pose.details = info.scan, info.details
-        self.fusion.observe(source, pose)
-        self.pending.pop(source)
-        self.metrics.pop(source)
-
-    def expire(self, now):
-        for source, pose in list(self.pending.items()):
-            if now-pose.receipt > .025:
-                self.pending.pop(source)
-                self.fusion.reject(source, now, pose.stamp, 'missing_quality')
-
-    def pose(self, source, sample):
-        if not self.enabled[source]:
-            sample.quality = self.fusion.cfg['unobserved_score']
-            self.fusion.observe(source, sample)
-            return
-        old = self.pending.get(source)
-        if old is not None:
-            self.fusion.reject(source, sample.receipt, old.stamp, 'missing_quality')
-        self.pending[source] = sample
-        self._match(source)
-
-    def health(self, receipt, stamp, info):
-        epoch = int(info['epoch'])
-        state = info['state']
-        if (not isfinite(stamp) or epoch < 0 or stamp < self.last_health
-                or not -.02 <= receipt-stamp < self.fusion.cfg['age_s'][1]):
-            self.invalidate('vins', receipt, stamp, 'invalid_health', epoch)
-            return
-        self.last_health = stamp
-        if self.epoch != epoch:
-            # Lower epochs with later stamps can follow a node restart.
-            self.fusion.clear('vins')
-            self.metrics.pop('vins', None)
-            self.epoch = epoch
-        if state != 'tracking':
-            self.invalidate('vins', receipt, stamp, state+'_'+str(info['reason']), epoch)
-            return
-        q = visual_score(info, self.fusion.cfg['vins'])
-        details = {name: info[name] for name in ('tracked', 'stereo', 'rejected',
-                                                 'mean_reprojection_px', 'gyro_bias', 'acc_bias')}
-        if 'current_inliers' in info:
-            details['current_inliers'] = info['current_inliers']
-        self.metrics['vins'] = Observation(stamp, receipt, (), q, epoch, details=details)
-        self._match('vins')
-
-    def scan(self, receipt, stamp, cloud):
-        if not -.02 <= receipt-stamp < self.fusion.cfg['age_s'][1]:
-            self.invalidate('laser', receipt, stamp, 'stale_scan')
-            return
-        q = cloud.score(self.fusion.cfg['laser'])
-        details = dict(valid_fraction=cloud.valid_fraction,
-                       occupied_fraction=cloud.occupied_fraction,
-                       front_valid_fraction=cloud.front_valid_fraction,
-                       visibility_q=cloud.visibility_score(self.fusion.cfg['laser']),
-                       min_eigenvalue=cloud.min_eigenvalue,
-                       front_near_fraction=cloud.front_near_fraction,
-                       near_span_deg=cloud.near_span_deg, near_median_m=cloud.near_median_m,
-                       near_q=cloud.obstruction_score(self.fusion.cfg['laser']))
-        self.metrics['laser'] = Observation(stamp, receipt, (), q, scan=cloud, details=details)
-        self._match('laser')
+from .offline import FRAMES, TOPICS, clock_config, scan_profiles
+from .stream import EXTRINSICS, HEALTH, SCAN, MotionStream
+# Keep earlier standalone bag analyses importing these helpers working.
+from .stream import Associations as Associations, pose_values as pose_values
 
 
 def messages(path, meta, topics):
@@ -186,17 +92,6 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def pose_values(msg, extrinsic):
-    p, q = msg.pose.pose.position, msg.pose.pose.orientation
-    rot = xyz(q) + [q.w]
-    if not all(map(isfinite, xyz(p)+rot)) or abs(hypot(*rot)-1) > .01:
-        raise ValueError('Invalid pose')
-    R = Rotation.from_quat(rot).as_matrix()
-    pt = R @ extrinsic[:3, 3] + xyz(p)
-    R = R @ extrinsic[:3, :3]
-    return pt[0], pt[1], atan2(R[1, 0], R[0, 0])
-
-
 def analyze(path, output, cfg, rectified, settings, replacement=None, delay_ms=None):
     from nav_msgs.msg import Odometry
     from rclpy.serialization import deserialize_message as decode
@@ -211,90 +106,33 @@ def analyze(path, output, cfg, rectified, settings, replacement=None, delay_ms=N
     topics = {k: 'nav_msgs/msg/Odometry' for k in TOPICS}
     topics.update({SCAN: 'sensor_msgs/msg/LaserScan', HEALTH: 'std_msgs/msg/String',
                    EXTRINSICS: 'tf2_msgs/msg/TFMessage'})
-    replay = Associations(cfg, SCAN in declared, HEALTH in declared or replacement is not None)
-    offset = {k: v*.001 for k, v in cfg['offset_ms'].items()}
-    # Health uses IMU time, optimized odometry uses image time.
-    td = 0.
-    if replay.enabled['vins']:
-        td = float(re.search(r'^td:\s*([^\s#]+)', settings.read_text(), re.M)[1])
+    replay = MotionStream(cfg, rectified, settings, origin, has_scan=SCAN in declared,
+                          has_health=HEALTH in declared or replacement is not None)
     output.mkdir(parents=True, exist_ok=False)
-    edges, trajectory = {}, []
-    extrinsic, lidar = None, None
-    identity = np.eye(4)
+    types = {SCAN: LaserScan, HEALTH: String, EXTRINSICS: TFMessage}
+    trajectory = []
     counts = Counter()
     if replacement is None:
         stream = messages(path, meta, topics)
     else:
         subset = {name: topics.pop(name) for name in (HEALTH, '/vins/odometry')}
-        alternate = recomputed(replacement, subset, td, delay_ms, origin,
+        alternate = recomputed(replacement, subset, replay.td, delay_ms, origin,
                                meta['duration']['nanoseconds'])
         stream = merge(messages(path, meta, topics), alternate, key=lambda record: record[1])
     for topic, ns, blob in stream:
         counts[topic] += 1
-        receipt = (ns-origin)*1e-9
-        replay.expire(receipt)
-        if topic == EXTRINSICS:
-            for tf in decode(blob, TFMessage).transforms:
-                key = tf.header.frame_id, tf.child_frame_id
-                q = tf.transform.rotation
-                edges[key] = transform(Rotation.from_quat(xyz(q)+[q.w]).as_matrix(),
-                                       xyz(tf.transform.translation))
-            if ('base_footprint', 'base_link') in edges:
-                if ('base_link', 'base_lidar_link') in edges:
-                    lidar = (edges['base_footprint', 'base_link']
-                             @ edges['base_link', 'base_lidar_link'])
-                if ('base_link', '3d_camera_link') in edges:
-                    extrinsic = body_to_footprint(edges, rectified, settings)
-            continue
-        if topic == HEALTH:
-            try:
-                info = json.loads(decode(blob, String).data)
-                stamp = (round(info['stamp']*1e9)-origin)*1e-9 - td + offset['vins']
-                replay.health(receipt, stamp, info)
-            except (ValueError, TypeError, KeyError, OverflowError):
-                replay.invalidate('vins', receipt, receipt, 'invalid_health')
-            continue
-        msg = decode(blob, LaserScan if topic == SCAN else Odometry)
-        raw = msg.header.stamp.sec*10**9 + msg.header.stamp.nanosec
-        source = 'laser' if topic == SCAN else TOPICS[topic]
-        stamp = (raw-origin)*1e-9 + offset[source]
-        if topic == SCAN:
-            if msg.header.frame_id == 'base_lidar_link' and lidar is not None:
-                replay.scan(receipt, stamp, Scan.from_ranges(
-                    msg.ranges, msg.angle_min, msg.angle_increment,
-                    msg.range_min, msg.range_max, lidar, cfg['laser']['near_limit_m']))
-            continue
-        if (msg.header.frame_id, msg.child_frame_id) != FRAMES[source]:
-            replay.invalidate(source, receipt, stamp, 'wrong_frame')
-            continue
-        if source == 'vins':
-            speed = hypot(*xyz(msg.twist.twist.linear))
-            if extrinsic is None:
-                replay.invalidate(source, receipt, stamp, 'missing_extrinsics')
-                continue
-            if not isfinite(speed) or speed > cfg['max_speed_m_s']:
-                replay.invalidate(source, receipt, stamp, 'invalid_speed')
-                continue
-        try:
-            pose = pose_values(msg, extrinsic if source == 'vins' else identity)
-        except ValueError:
-            replay.invalidate(source, receipt, stamp, 'invalid_pose')
-            continue
-        sample = Observation(stamp, receipt, pose)
-        if source == 'base':
-            row = replay.fusion.base(sample)
-            if row is not None:
-                trajectory.append(dict(stamp_ns=raw, **row))
-        else:
-            replay.pose(source, sample)
+        row = replay.feed(topic, decode(blob, types.get(topic, Odometry)), ns)
+        if row is not None:
+            trajectory.append(row)
     if not trajectory:
         raise ValueError('No usable base poses')
     for src, pending in replay.pending.items():
-        replay.fusion.reject(src, receipt, pending.stamp, 'missing_quality')
+        replay.fusion.reject(src, (ns-origin)*1e-9, pending.stamp, 'missing_quality')
     updates = replay.fusion.updates
     write_csv(output/'trajectory.csv', trajectory)
     write_csv(output/'updates.csv', updates)
-    diag = dict(bag=path.name, origin_ns=origin, config=cfg, counts=counts, td=td,
+    extrinsic = replay.extrinsic
+    diag = dict(bag=path.name, origin_ns=origin, config=cfg, counts=counts, td=replay.td,
                 auxiliary_quality=replay.enabled, base_outputs=len(trajectory),
                 recomputed_bag=str(replacement) if replacement else None,
                 mapped_replay_receipts=replacement is not None and delay_ms is None,

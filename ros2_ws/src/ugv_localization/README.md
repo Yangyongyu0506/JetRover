@@ -1,6 +1,41 @@
-# 车载里程计离线融合
+# 车载里程计融合
 
-本包读取未压缩的 ROS 2 SQLite3 录包。两个入口均不建立 ROS 节点，不发送速度或 TF。评估输出不能直接用于控制。
+## 在线旁路运行
+
+在 Jetson 上从 `~/UGV_Rover/ros2_ws` 执行 `./scripts/run.sh`。三路启动默认包含 `online_fusion`，无需再起第二份。融合节点只订阅传感器结果与静态 TF，不发布 TF 或控制指令。现有底盘 TF、Cartographer 与遥控链路保持原样。
+
+| 话题 | 行为 |
+| --- | --- |
+| `/odom/raw` | 每条有效反馈产生一个同时间戳输出。首次沿用当前底盘位姿。断流不外推，超过 350 ms 或底盘跳变时保持上一融合位置并重新取参考。 |
+| `/scan`、`/odom/laser` | 只接收匹配扫描的 RF2O 结果。按首个有效扫描的方向选择首束 +80 ms 或旧版 −75 ms，拒绝方向冲突的扫描。 |
+| `/vins/health`、`/vins/odometry` | 同帧健康状态为 `tracking` 才接受优化解，时间加 15 ms。重置后清除旧参考。缺少健康话题时不使用视觉。 |
+| `/tf_static` | 要求 `base_footprint → base_link` 以及从 `base_link` 到对应传感器的外参。外参改变时清除相应参考。 |
+| `/odom/fused` | `nav_msgs/Odometry`，坐标为 `odom → base_footprint`。融合平面位姿，瞬时速度与两组协方差沿用底盘。协方差仅为工程先验，未经融合误差标定。 |
+| `/odom/fusion_status` | 5 Hz 的 `std_msgs/String` JSON 快照。每路报告最近决策、测量年龄、累计校正次数和最近增益。 |
+
+节点不消费 `/odom/aligned/*`、`/vins/imu_propagate` 或原始 IMU，避免重复补偿和重复计权。在线只保留自适应轨迹及有限历史。运行中底盘断流或辅助源过期时，诊断中的相应增益归零。ROS 时钟回退后重新初始化，`clock_resets` 加一。
+
+`gain` 顺序为车体纵向、横向、航向。两路采样区间不同，不能直接把快照中的增益相加来推算某一帧的底盘权重。`sensor_q` 反映传感器支持度，`quality` 是经时效、残差、恢复衰减后的评分，实际采用量以 `gain` 为准。`anchor` 表示建立增量参考，`quiet` 或 `stationary_hold` 表示静止抑制，`missing_quality` 表示同帧扫描或健康消息未及时到达。运动时检查 `updates` 是否增长。诊断按周期采样，不能用快照行数替代累计次数。
+
+启动参数 `fusion_config` 和 `oak_rectified_json` 分别覆盖默认的 `config/adaptive.yaml` 和相机标定 `rectified.json`。融合与 VINS 共用 `vins_config` 目录的 `vio.yaml`。三路启动的 `laser_offset_ms` 覆盖首束补偿。修改安装位置后同时更新 `oak_extrinsics`。关闭融合用 `use_fusion:=false`。
+
+## 验证与回放
+
+`./scripts/record.sh fusion_drive_01` 录制后，加载工作区并执行 `python3 scripts/check_fusion.py ../data/drive_tests/*-fusion_drive_01`。检查原始与融合时间戳重合率（至少 99%）、递增性、有限位姿、速度一致性、录制年龄 P99（不超过 250 ms）和诊断计数。录包器可独立丢帧，检查通过不代表定位精度达标。
+
+只验证融合时，在两个终端加载 `source install/setup.bash` 并设置相同且空闲的 `export ROS_DOMAIN_ID=93 ROS_LOCALHOST_ONLY=1`。不启动底盘。只回放下列六个输入，原始录包可能含遥控指令。
+
+```bash
+# 终端一
+ros2 run ugv_localization online_fusion --ros-args -p use_sim_time:=true
+# 终端二
+ros2 bag play ../data/drive_tests/20261228-104209-ld_drive_01 --clock 200 \
+  --topics /tf_static /odom/raw /odom/laser /scan /vins/odometry /vins/health
+```
+
+## 离线评估
+
+`adaptive_fusion` 和 `offline_fusion` 读取未压缩的 ROS 2 SQLite3 录包，不建立 ROS 节点。离线轨迹以起始车体为原点。与在线对比时需先统一起点与朝向。旧录包完全没有视觉健康话题时，离线对照仍可使用 0.5 先验，在线模式始终要求同帧健康消息。
 
 ## 按到达顺序做自适应融合
 
@@ -18,7 +53,7 @@ python3 -m ugv_localization.adaptive --config "$cfg" --output "$out/current" \
   "$bag" "$drive"/20261227-205*-fused* "$drive"/*timing_01 "$drive"/*yaw_pi_on_01
 python3 -m ugv_localization.offline --output "$out/legacy" "$drive"/20261227-205*-fused*
 python3 scripts/evaluate_adaptive.py "$out/current" --legacy "$out/legacy"
-python3 scripts/stress_adaptive.py --seeds 5 --output "$out/stress.csv"
+python3 scripts/stress_adaptive.py --seeds 5 --check-live --output "$out/stress.csv"
 python3 -m pytest -q src/ugv_localization/test
 ```
 

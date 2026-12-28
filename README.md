@@ -160,6 +160,23 @@ ros2 run ugv_bringup speaker_node --ros-args -p auto_announce:=false
 
 默认语音 `sounds/initialization.wav` 由 FFmpeg 的 Flite 滤镜使用 `slt` 英文声音合成。可用节点参数 `wav_file` 指定其他本地 WAV 文件。
 
+## 在线自适应里程计
+
+`./ros2_ws/scripts/run.sh` 默认启动 `ugv_localization/online_fusion`。它按有效底盘反馈发布约 50 Hz 的 `/odom/fused`，并以 5 Hz 发布 JSON 诊断 `/odom/fusion_status`。两者都由 `record.sh` 录制。节点只做旁路评估，不发送 TF 或速度指令。底盘继续独占 `odom → base_footprint`。启动时加 `use_fusion:=false` 可单独关闭融合。
+
+在另一个终端检查运行情况。手动行驶时先静止，待初始化后走直线、转弯、停车再起步，最后静止数秒。终点自由。
+
+```bash
+cd ~/UGV_Rover/ros2_ws
+source install/setup.bash
+ros2 topic echo /odom/fusion_status --once
+./scripts/record.sh fusion_drive_01
+# 停车并在录包终端按 Ctrl+C，写盘完成后执行
+python3 scripts/check_fusion.py ../data/drive_tests/*-fusion_drive_01
+```
+
+检查 `base.outputs` 是否随底盘反馈增长。运动时观察 `laser.updates`、`vins.updates` 和各自的 `gain`。静止时出现 `quiet` 或 `stationary_hold` 属正常情况。视觉丢失时仍可用底盘和激光，底盘断流时停止输出。详见[融合输入、诊断与回放](ros2_ws/src/ugv_localization/README.md)。
+
 ## 离线里程计融合对照
 
 ### 自适应增量融合
@@ -203,7 +220,9 @@ bags=(../data/drive_tests/20261227-20*-fused_*)
 默认标定仅对应相机 1944301041C9067E00 和当前安装位置。换设备后复制 `ros2_ws/src/ugv_vins/config/` 至本机配置目录，在 oak.yaml 更新 MXID，替换左右目内参、IMU 外参和时间差。使用新车的相机安装外参 JSON，检查 URDF 中的雷达外参。底盘串口和雷达端口可单独覆盖。
 
 ```bash
-./ros2_ws/scripts/run.sh base_port:=/dev/ttyTHS1 lidar_port:=/dev/ttyACM0     vins_config:="$PWD/data/robot2/vins" oak_extrinsics:="$PWD/data/robot2/oak_ld06.json"
+./ros2_ws/scripts/run.sh base_port:=/dev/ttyTHS1 lidar_port:=/dev/ttyACM0 \
+  vins_config:="$PWD/data/robot2/vins" oak_extrinsics:="$PWD/data/robot2/oak_ld06.json" \
+  oak_rectified_json:="$PWD/data/robot2/rectified.json"
 ```
 
 ## 目录和话题
@@ -216,7 +235,7 @@ bags=(../data/drive_tests/20261227-20*-fused_*)
 | [rf2o_laser_odometry](https://github.com/Yangyongyu0506/rf2o_laser_odometry/tree/jetrover) | 适配 LD06 可变点数、静态 TF 与车体速度，发布 /odom/laser |
 | [VINS-Fusion-ROS2](https://github.com/Yangyongyu0506/VINS-Fusion-ROS2/tree/jetrover)、ugv_vins | OAK 双目和 IMU，发布 /vins/odometry 和 /vins/imu_propagate |
 | ugv_odom | 三路联合启动，含 tools/verify_bag.py 和独立仿真测试 tools/test_rf2o.py |
-| ugv_localization | 按接收顺序离线评估自适应增量融合、固定权重和 EKF |
+| ugv_localization | 在线发布 /odom/fused 和 /odom/fusion_status，离线对照自适应融合、固定权重和 EKF |
 | ugv_slam、ugv_nav | 建图与导航，单独部署 |
 
 轮式独占 odom → base_footprint 动态 TF。激光位姿为 laser_odom → base_footprint。VINS 位姿为 vins_world → vins_body，参考点在 OAK IMU，平移按 RGB 光心近似。比较前要换算车体参考点、对齐起点和时间戳。VINS 没有填充角速度和有效协方差。

@@ -2,7 +2,7 @@
 <package format="3">
   <name>ugv_localization</name>
   <version>0.1.0</version>
-  <description>Offline planar odometry fusion for UGV Rover SQLite bags</description>
+  <description>Online adaptive rover odometry and offline SQLite bag evaluation</description>
   <maintainer email="yang-yy24@mails.tsinghua.edu.cn">nvidia</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
