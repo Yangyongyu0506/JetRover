@@ -19,8 +19,6 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(Boost REQUIRED COMPONENTS system)
-find_package(OpenCV REQUIRED)
-find_package(cv_bridge REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 
@@ -83,20 +81,11 @@ ament_target_dependencies(sensordebug_node
   nlohmann_json
 )
 
-add_executable(camera_node src/camera_node.cpp)
-ament_target_dependencies(camera_node
-  rclcpp
-  sensor_msgs
-  cv_bridge
-)
-target_link_libraries(camera_node ${OpenCV_LIBS})
-
 install(TARGETS
   ugv_bringup_cpp_base
   serial_node
   joyparser_node
   sensordebug_node
-  camera_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME}

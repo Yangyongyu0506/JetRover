@@ -11,7 +11,7 @@ def generate_launch_description():
         executable='robot_state_publisher',
         name='robot_state_publisher',
         output='screen',
-        parameters=[{'robot_description': open(os.path.join(get_package_share_directory('ugv_description'), 'urdf', 'ugv_rover.urdf'), 'r').read()}]
+        parameters=[{'robot_description': open(os.path.join(get_package_share_directory('ugv_bringup'), 'urdf', 'ugv_rover.urdf'), 'r').read()}]
     )
     imu_filter_node = Node(
         package='imu_filter_madgwick',

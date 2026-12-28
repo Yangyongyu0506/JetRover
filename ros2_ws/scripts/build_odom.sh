@@ -21,4 +21,4 @@ fi
 colcon build --executor sequential --packages-select camera_models vins rf2o_laser_odometry \
     --cmake-args "${args[@]}"
 colcon build --executor sequential --base-paths \
-    src/ldlidar_stl_ros2 src/ugv_bringup src/ugv_oak src/ugv_vins src/ugv_odom src/ugv_localization
+    src/ldlidar_stl_ros2 src/ugv_description src/ugv_bringup src/ugv_oak src/ugv_vins src/ugv_odom src/ugv_localization

@@ -21,8 +21,7 @@
   <depend>tf2</depend>
   <depend>tf2_ros</depend>
   <exec_depend>ldlidar_stl_ros2</exec_depend>
-  <depend>cv_bridge</depend>
-  <depend>opencv</depend>
+  <exec_depend>ugv_description</exec_depend>
 
   <exec_depend>ugv_oak</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>

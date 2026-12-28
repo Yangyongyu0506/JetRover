@@ -29,35 +29,30 @@ If authentication, network access, conflicts or local edits block synchronizatio
 
 ## Layout
 
-- ROS 2 workspace under `ros2_ws/`. Python packages in `src/*_py` (ament_python), C++ in `src/*_cpp` (ament_cmake).
-- Packages:
-  - `ugv_bringup_py` — main package: serial UART bridge, IMU/odometry/voltage publishers, servo calibration, teleop. Nodes (console_scripts): `serial_node`, `joyparser_node`, `sensordebug_node`, `camera_node`. Launch: `joy_teleop.launch.py`; config: `covariances.json`.
-  - `ugv_localization_py` — `encoder_node` (encoder/odometry).
-  - `ugv_slam` — Cartographer wrapper only: `ugv_cartographer.launch.py` + `config/cartographer.lua`; no nodes.
-  - `ugv_description` — URDF assets.
-  - `ugv_bringup_cpp` — C++ port of bringup (recent; see git log).
-  - `ugv_odom` launches the three odometry sources. The odometry build compiles the pinned LD06, RF2O and VINS sources and uses the system DepthAI ROS driver. The DepthAI source submodule remains pinned for reference.
-- Generated dirs (never edit): `ros2_ws/build/`, `install/`, `log/`.
+- `ros2_ws/src/ugv_bringup` owns the C++ UART bridge, IMU, wheel odometry, teleoperation, speaker and fixed-camera URDF.
+- `ugv_description` installs the Rover meshes referenced by the URDF.
+- `ugv_oak` and `ugv_vins` configure the OAK-D Lite and stereo-inertial estimator. Use the system DepthAI ROS driver.
+- `ugv_odom` launches wheel, RF2O and VINS odometry. `ugv_localization` evaluates fusion offline. `ugv_slam` wraps Cartographer.
+- Keep generated `build/`, `install/` and `log/` directories out of version control.
 
-## Build / test (on the Jetson — this host has no ROS 2 or colcon)
+## Build and test on the Jetson
+
+Run from the repository root. The local development host lacks ROS 2 and colcon.
 
 ```bash
-source /opt/ros/humble/setup.bash
+./ros2_ws/scripts/build_odom.sh
 cd ros2_ws
-colcon build --symlink-install                                   # whole workspace
-colcon build --symlink-install --packages-select ugv_bringup_py  # one package
-colcon test --packages-select ugv_bringup_py                     # tests for one package
-colcon test --packages-select ugv_bringup_py --ctest-args -R test_flake8   # single test
-colcon test-result --verbose                                     # results summary
-source install/setup.bash                                        # overlay after build
+source install/setup.bash
+colcon test --packages-select ugv_bringup ugv_odom ugv_localization vins
+colcon test-result --verbose
+colcon test --packages-select ugv_bringup --ctest-args -R test_yaw_pi
 ```
 
-- There is no separate lint/format tool invocation: Python lint (flake8, pep257, copyright) runs as ament tests via `colcon test`; C++ lint via `ament_lint_auto` and warnings `-Wall -Wextra -Wpedantic` in `ugv_bringup_cpp`.
-- No `.clang-format` or Python formatter config exists; follow existing style in the file you're editing.
+Run ament lint checks through colcon. Follow existing formatting and resolve C++ compiler warnings.
 
 ## Conventions
 
 - ROS 2 patterns: declare parameters in `__init__`, explicit QoS depth, `self.get_logger()` for logging, `rclpy.init()/shutdown()` in `main()`.
-- Serial/JSON code (`serial_node.py` mirrors firmware `json_cmd.h`): catch parse errors, log the raw line, and resynchronize rather than crash — the protocol is documented at the top of `../base_driver/ROS_Driver/json_cmd.h`.
-- When adding dependencies or files: update `package.xml` and `setup.py` (including `data_files` for launch/config globs and `console_scripts` for new nodes).
+- Serial/JSON code (`serial_node.cpp` mirrors firmware `json_cmd.h`): catch parse errors, log the raw line, and resynchronize rather than crash — the protocol is documented at the top of `../base_driver/ROS_Driver/json_cmd.h`.
+- When adding dependencies or files: update `package.xml` and the package’s `CMakeLists.txt` or `setup.py` (including `data_files` for launch/config globs and `console_scripts` for new nodes).
 - Keep diffs minimal and mirror existing patterns; add tests under `test/` only for non-trivial behavior.

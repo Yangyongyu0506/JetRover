@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ugv_description</name>
+  <version>1.0.0</version>
+  <description>Waveshare UGV Rover meshes for the ugv_bringup robot model.</description>
+  <maintainer email="yang-yy24@mails.tsinghua.edu.cn">nvidia</maintainer>
+  <license>BSD</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <export>
+    <architecture_independent/>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

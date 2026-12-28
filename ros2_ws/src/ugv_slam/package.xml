@@ -14,7 +14,7 @@
 
   <exec_depend>cartographer_ros</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
-  <exec_depend>ugv_bringup_py</exec_depend>
+  <exec_depend>ugv_bringup</exec_depend>
   <exec_depend>ugv_description</exec_depend>
   <exec_depend>ugv_localization_py</exec_depend>
 
