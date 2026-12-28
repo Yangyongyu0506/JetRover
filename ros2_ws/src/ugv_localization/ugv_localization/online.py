@@ -90,10 +90,11 @@ class OnlineFusion:
             reason = row.get('reason', 'missing')
             if age is not None and age >= limit:
                 reason = 'stale'
-            if source == 'vins' and row and row.get('epoch') is not None:
-                if row['epoch'] != stream.epoch and reason == 'update':
-                    reason = 'epoch'
-            active = reason == 'update' and not stale
+            if source == 'vins' and reason == 'update' and row['epoch'] != stream.epoch:
+                reason = 'epoch'
+            if stale and reason == 'update':
+                reason = 'base_stale'
+            active = reason == 'update'
             gains = [float(row['gain_'+axis]) for axis in ('x', 'y', 'yaw')] if active else [0.]*3
             info = dict(reason=reason, age_s=age, updates=self.updates[source],
                         quality=float(row['quality']) if active else 0., gain=gains,

@@ -3,7 +3,9 @@
 from copy import deepcopy
 import json
 from math import cos, pi, sin
+import os
 from pathlib import Path
+import time
 from types import SimpleNamespace as Obj
 
 import numpy as np
@@ -255,4 +257,45 @@ def test_ros_odometry_keeps_stamp_and_instantaneous_twist():
     assert out.header == raw.header and out.child_frame_id == raw.child_frame_id
     assert raw.pose.pose.position.x == 0. and out.pose.pose.position.x == 4.
     assert out.pose.pose.orientation.z == pytest.approx(1.)
-    assert out.twist == raw.twist and out.pose.covariance == raw.pose.covariance
+    assert out.twist == raw.twist
+    np.testing.assert_array_equal(out.pose.covariance, raw.pose.covariance)
+
+
+def test_ros_chassis_burst_and_no_tf_or_control_publishers():
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from ugv_localization.node import FusionNode
+
+    namespace = f'/ugv_fusion_test_{os.getpid()}'
+    rclpy.init(args=['--ros-args', '-r', '__ns:='+namespace])
+    node = None
+    try:
+        node = FusionNode()
+        assert node.get_namespace() == namespace
+        assert all(p.topic_name.split('/')[-1] not in ('cmd_vel', 'tf', 'tf_static')
+                   for p in node.publishers)
+        source = node.create_publisher(Odometry, 'odom/raw', 16)
+        results = []
+        node.create_subscription(Odometry, 'odom/fused', results.append, 16)
+        deadline = time.monotonic()+4.
+        while not source.get_subscription_count() or not node.output.get_subscription_count():
+            assert time.monotonic() < deadline
+            rclpy.spin_once(node, timeout_sec=.02)
+        end = node.get_clock().now().nanoseconds
+        stamps = [end-i*20_000_000 for i in reversed(range(8))]
+        for t in stamps:
+            sample = Odometry()
+            sample.header.frame_id, sample.child_frame_id = FRAMES['base']
+            sample.header.stamp.sec, sample.header.stamp.nanosec = divmod(t, 10**9)
+            sample.pose.pose.orientation.w = 1.
+            sample.pose.pose.position.x = 3.
+            source.publish(sample)
+        deadline = time.monotonic()+2.
+        while len(results) < len(stamps) and time.monotonic() < deadline:
+            rclpy.spin_once(node, timeout_sec=.02)
+        assert [m.header.stamp.sec*10**9+m.header.stamp.nanosec for m in results] == stamps
+        assert all(m.pose.pose.position.x == 3. for m in results)
+    finally:
+        if node is not None:
+            node.destroy_node()
+        rclpy.try_shutdown()

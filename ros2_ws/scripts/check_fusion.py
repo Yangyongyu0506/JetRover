@@ -36,7 +36,10 @@ def check(path):
                         or not 0 <= info[key]['quality'] <= 1
                         or (info[key]['reason'] != 'update' and any(gain))):
                     raise ValueError(f'Invalid {key} diagnostic at {receipt}')
-            reports.append(info)
+            # rosbag play --delay may rewind /clock just before the first
+            # input. Only compare counters of an initialized trajectory.
+            if info['base']['outputs'] > 0:
+                reports.append(info)
             continue
         msg = deserialize_message(blob, Odometry)
         stamp = stamp_ns(msg)

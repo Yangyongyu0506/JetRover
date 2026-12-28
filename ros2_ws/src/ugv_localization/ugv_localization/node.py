@@ -11,7 +11,7 @@ from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
@@ -61,8 +61,11 @@ class FusionNode(Node):
         topics = {topic: Odometry for topic in TOPICS}
         topics.update({SCAN: LaserScan, HEALTH: String, EXTRINSICS: TFMessage})
         latched = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        # At 50 Hz this absorbs a short burst without expanding the 250 ms age gate.
+        chassis = QoSProfile(depth=12, reliability=ReliabilityPolicy.BEST_EFFORT)
+        profiles = {EXTRINSICS: latched, '/odom/raw': chassis}
         for topic, kind in topics.items():
-            qos = latched if topic == EXTRINSICS else qos_profile_sensor_data
+            qos = profiles.get(topic, qos_profile_sensor_data)
             self.create_subscription(kind, topic.lstrip('/'), partial(self.receive, topic), qos)
         self.create_timer(.2, self.report)
         # Complete lazy imports and collect startup objects before the first 20 ms cycle.

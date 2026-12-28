@@ -10,14 +10,18 @@
   depth: 20
   reliability: reliable
   durability: volatile
-# Keep motion streams fresh.
-/odom/raw: &base
+# Retain short bursts of 50 Hz chassis samples and their fused counterparts.
+/odom/raw: &chassis
+  history: keep_last
+  depth: 12
+  reliability: best_effort
+  durability: volatile
+/odom/fused: *chassis
+/odom/laser: &base
   history: keep_last
   depth: 5
   reliability: best_effort
   durability: volatile
-/odom/laser: *base
-/odom/fused: *base
 /odom/fusion_status: *base
 /odom/aligned/base: *base
 /odom/aligned/laser: *base
