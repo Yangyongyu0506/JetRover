@@ -52,6 +52,13 @@ def generate_launch_description():
             }
         ],
     )
+    odom_interface = Node(
+        condition=IfCondition(LaunchConfiguration('use_base')),
+        package='ugv_bringup',
+        executable='odom_interface',
+        output='screen',
+        parameters=[{'odom_source': LaunchConfiguration('odom_source')}],
+    )
     speaker_node = Node(
         condition=IfCondition(LaunchConfiguration('use_speaker')),
         package='ugv_bringup',
@@ -94,12 +101,15 @@ def generate_launch_description():
             DeclareLaunchArgument('oak_extrinsics', default_value='',
                                   description='Optional fit_board.py pose JSON'),
             DeclareLaunchArgument('use_base', default_value='true'),
+            DeclareLaunchArgument('odom_source', default_value='raw', choices=['raw', 'fused'],
+                                  description='Source for /odom and the matching vehicle TF'),
             DeclareLaunchArgument('sample_period_ms', default_value='20'),
             DeclareLaunchArgument('use_yaw_pi', default_value='true'),
             DeclareLaunchArgument('use_speaker', default_value='true'),
             DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
-            DeclareLaunchArgument('speaker_odom_topics', default_value='[odom/raw]'),
+            DeclareLaunchArgument('speaker_odom_topics', default_value='[odom]'),
             serial_node,
+            odom_interface,
             speaker_node,
             lidar_node,
             OpaqueFunction(function=state_publisher),

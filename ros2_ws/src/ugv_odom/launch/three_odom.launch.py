@@ -3,7 +3,9 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -17,6 +19,12 @@ def include(package, launch_file, **arguments):
         IncludeLaunchDescription(PythonLaunchDescriptionSource(str(path)),
                                  launch_arguments=arguments.items())
     ])
+
+
+def validate_source(context):
+    if (LaunchConfiguration('odom_source').perform(context) == 'fused' and
+            LaunchConfiguration('use_fusion').perform(context) == 'false'):
+        raise ValueError('odom_source:=fused requires use_fusion:=true')
 
 
 def generate_launch_description():
@@ -39,7 +47,9 @@ def generate_launch_description():
                               description='Enable OAK rectified stereo feature checks'),
         DeclareLaunchArgument('align_odom', default_value='true'),
         DeclareLaunchArgument('use_fusion', default_value='true', choices=['true', 'false'],
-                              description='Publish adaptive /odom/fused without any TF'),
+                              description='Run the adaptive /odom/fused estimator'),
+        DeclareLaunchArgument('odom_source', default_value='raw', choices=['raw', 'fused'],
+                              description='Source for /odom and TF odom -> base_footprint'),
         DeclareLaunchArgument('fusion_config', default_value='',
                               description='Optional path to adaptive.yaml'),
         DeclareLaunchArgument('oak_rectified_json', default_value='',
@@ -48,13 +58,16 @@ def generate_launch_description():
                               description='Add to the LD06 first-ray stamp to match chassis yaw (ms).'),
         DeclareLaunchArgument('prediction_offset_ms', default_value='25.0'),
         DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
+        # Reject inconsistent settings before opening any hardware.
+        OpaqueFunction(function=validate_source),
         # Bringup owns the serial port, LD06 and the calibrated static transforms.
         include('ugv_bringup', 'bringup.launch.py', use_base='true', use_oak='false',
                 sample_period_ms=LaunchConfiguration('sample_period_ms'),
                 use_yaw_pi=LaunchConfiguration('use_yaw_pi'),
                 use_speaker=LaunchConfiguration('use_speaker'),
                 speaker_device=LaunchConfiguration('speaker_device'),
-                speaker_odom_topics='[odom/raw, odom/laser, vins/odometry]',
+                odom_source=LaunchConfiguration('odom_source'),
+                speaker_odom_topics='[odom, odom/laser, vins/odometry]',
                 base_port=LaunchConfiguration('base_port'),
                 lidar_port=LaunchConfiguration('lidar_port'),
                 oak_extrinsics=LaunchConfiguration('oak_extrinsics')),

@@ -1,4 +1,4 @@
-"""ROS 2 shadow odometry. The serial driver remains the only chassis TF authority."""
+"""Estimate /odom/fused independently of the public odometry and TF selection."""
 
 from functools import partial
 import gc
@@ -72,7 +72,7 @@ class FusionNode(Node):
         odometry(Odometry(), dict(adaptive_x=0., adaptive_y=0., adaptive_yaw=0.))
         gc.collect()
         self.get_logger().info(
-            f'Shadow fusion enabled, no TF. LD06 first ray {laser:+g} ms, '
+            f'Publishing odom/fused. LD06 first ray {laser:+g} ms, '
             f'VINS {cfg["offset_ms"]["vins"]:+g} ms, td {self.engine.stream.td:.9f} s')
 
     def receive(self, topic, msg):

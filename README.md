@@ -146,7 +146,7 @@ ros2 topic echo /base/motor_control
 
 ## 扬声器
 
-`ugv_bringup` 的独立节点 `speaker_node` 使用 `aplay` 离线播放英文提示。三路启动时，底盘、RF2O 与 VINS 在最近一秒内都发出有效位姿后，自动播报一次 “Initialization finish!”。单独使用 `bringup.launch.py` 时只等待底盘里程计。关闭底盘后不自动播报。音频播放失败不会阻塞底盘或 VINS。
+`ugv_bringup` 的独立节点 `speaker_node` 使用 `aplay` 离线播放英文提示。三路启动时，`/odom`、RF2O 与 VINS 在最近一秒内都发出有效位姿后，自动播报一次 “Initialization finish!”。单独使用 `bringup.launch.py` 时只等待 `/odom`。关闭底盘后不自动播报。音频播放失败不会阻塞底盘或 VINS。
 
 默认声卡为 `plughw:CARD=Device,DEV=0`。在另一台车上用 `aplay -L` 确认设备名，再通过 `./ros2_ws/scripts/run.sh speaker_device:=设备名` 指定。静音启动用 `./ros2_ws/scripts/run.sh use_speaker:=false`。
 
@@ -162,7 +162,9 @@ ros2 run ugv_bringup speaker_node --ros-args -p auto_announce:=false
 
 ## 在线自适应里程计
 
-`./ros2_ws/scripts/run.sh` 默认启动 `ugv_localization/online_fusion`。它按有效底盘反馈发布约 50 Hz 的 `/odom/fused`，并以 5 Hz 发布 JSON 诊断 `/odom/fusion_status`。两者都由 `record.sh` 录制。节点只做旁路评估，不发送 TF 或速度指令。底盘继续独占 `odom → base_footprint`。启动时加 `use_fusion:=false` 可单独关闭融合。
+`./ros2_ws/scripts/run.sh` 默认启动 `ugv_localization/online_fusion`。它按有效底盘反馈发布约 50 Hz 的 `/odom/fused`，并以 5 Hz 发布 JSON 诊断 `/odom/fusion_status`。两者都由 `record.sh` 录制。
+
+Cartographer 和 Nav2 统一使用 `/odom` 与 `odom → base_footprint`，均由 `odom_interface` 发布。默认使用底盘位姿并并行评估融合，可加 `use_fusion:=false` 关闭评估。测试融合接管时改用 `./ros2_ws/scripts/run.sh odom_source:=fused`。详见[接口约定、无硬件回放与验收](ros2_ws/src/ugv_odom/README.md)。
 
 在另一个终端检查运行情况。手动行驶时先静止，待初始化后走直线、转弯、停车再起步，最后静止数秒。终点自由。
 
@@ -239,7 +241,7 @@ bags=(../data/drive_tests/20261227-20*-fused_*)
 | [navigation2](https://github.com/Yangyongyu0506/navigation2/tree/humble) | ROS 2 Humble 的 Nav2 导航栈源码，单独构建 |
 | ugv_slam、ugv_nav | 建图与导航，单独部署 |
 
-轮式独占 odom → base_footprint 动态 TF。激光位姿为 laser_odom → base_footprint。VINS 位姿为 vins_world → vins_body，参考点在 OAK IMU，平移按 RGB 光心近似。比较前要换算车体参考点、对齐起点和时间戳。VINS 没有填充角速度和有效协方差。
+激光位姿为 laser_odom → base_footprint。VINS 位姿为 vins_world → vins_body，参考点在 OAK IMU，平移按 RGB 光心近似。这两路不发布车体 TF。比较前要换算车体参考点、对齐起点和时间戳。VINS 没有填充角速度和有效协方差。
 
 单独运行 VINS 可用 `ros2 launch ugv_vins oak_vins.launch.py`，离线回放时加 `camera:=false`。在独立 ROS 域仅回放左右校正图像和 /oak/imu/data，避免回放速度指令。校验三路静态采集可运行 `python3 ros2_ws/src/ugv_odom/tools/verify_bag.py <录包目录>`。
 

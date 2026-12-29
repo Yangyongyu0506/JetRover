@@ -11,6 +11,7 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
@@ -19,13 +20,13 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(Boost REQUIRED COMPONENTS system)
-find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_speaker test/test_speaker.py)
   ament_add_pytest_test(test_yaw_pi test/test_yaw_pi.py)
+  ament_add_pytest_test(test_odom_interface test/test_odom_interface.py)
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files
@@ -61,10 +62,11 @@ ament_target_dependencies(serial_node
   std_msgs
   nlohmann_json
   nav_msgs
-  tf2
-  tf2_ros
 )
 target_link_libraries(serial_node Boost::system)
+
+add_executable(odom_interface src/odom_interface.cpp)
+ament_target_dependencies(odom_interface rclcpp rcl_interfaces geometry_msgs nav_msgs tf2_ros)
 
 add_executable(joyparser_node src/joyparser_node.cpp)
 ament_target_dependencies(joyparser_node
@@ -84,6 +86,7 @@ ament_target_dependencies(sensordebug_node
 install(TARGETS
   ugv_bringup_cpp_base
   serial_node
+  odom_interface
   joyparser_node
   sensordebug_node
   ARCHIVE DESTINATION lib

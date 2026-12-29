@@ -60,6 +60,9 @@ def test_control_bridge(enabled):
             values = {x.key: float(x.value) for x in status.values}
             assert values == dict(left_target_m_s=-.09, right_target_m_s=.09,
                                   left_measured_m_s=-.084, right_measured_m_s=.082)
+        # Only odom_interface may own the vehicle transform.
+        assert node.count_publishers('test_tf') == 0
+        assert node.count_publishers('odom') == 0
     finally:
         child.terminate()
         child.wait(timeout=5)

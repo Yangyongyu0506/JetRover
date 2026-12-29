@@ -1,12 +1,69 @@
-# LD06 与 RF2O 时间补偿
+# 里程计与导航联调
 
-## 消息时间
+## 定位与 Nav2 的接口
+
+导航只依赖下表的公共接口。切换估计器时保持 Nav2 配置不变。
+
+| 接口 | 唯一发布方 | 使用约定 |
+| --- | --- | --- |
+| `map → odom` | 建图时用 Cartographer，已有地图定位时用 AMCL，二选一 | 只启动里程计时没有这条边。不要补静态单位变换。 |
+| `odom → base_footprint`、`/odom` | `/odom_interface` | 同一帧的时间戳和位姿完全一致。`nav_msgs/msg/Odometry` 的速度在车体坐标系下表达。默认约 50 Hz，可靠、易失。 |
+| `base_footprint → base_link → base_lidar_link` | `robot_state_publisher` | 固定外参通过 `/tf_static` 发布。`base_imu_link` 和 `3d_camera_link` 也挂在 `base_link` 下。 |
+| `/scan` | LD06 | `sensor_msgs/msg/LaserScan`，坐标系为 `base_lidar_link`。 |
+| `/cmd_vel` | 当前唯一的运动指令源 | 底盘订阅 `geometry_msgs/msg/Twist`。遥控和导航不要同时发车速。 |
+
+Nav2 统一用 `base_footprint` 作为机器人基座，局部代价地图用 `odom`，全局用 `map`，里程计话题用 `/odom`。无需订阅 `/odom/raw`、`/odom/fused`、`/odom/laser`、`/odom/aligned/*` 或 VINS 话题。导航启动文件不要重复启动底盘、雷达、状态发布器或里程计接口。
+
+在 Jetson 的 `~/UGV_Rover/ros2_ws` 选择一个入口。切换前停车并停止原启动程序，重新初始化全局定位。
+
+| 启动命令 | 对外位姿 |
+| --- | --- |
+| `./scripts/run.sh` | 默认 `odom_source:=raw`。底盘提供位姿，融合并行运行供评估。 |
+| `./scripts/run.sh odom_source:=fused` | 由在线融合提供位姿，保留底盘瞬时速度和协方差。 |
+| `ros2 launch ugv_bringup bringup.launch.py use_oak:=false` | 加载 `source install/setup.bash` 后可单独运行底盘与雷达，无需相机、RF2O 或 VINS。 |
+
+接口只订阅选中的一路。断流时停止更新，保留原时间戳，不自动切换轨迹。拒绝帧名错误、无效数值、重复或倒序、提前超过 20 ms 或过期至少 250 ms 的数据。仿真时钟回退时重新开始。只有选用 `raw` 才能在三路启动中设置 `use_fusion:=false`。单独执行 `serial_node` 只提供底盘原始数据，需要公共接口时另起 `ros2 run ugv_bringup odom_interface`。
+
+### 无硬件联调
+
+各终端进入 `~/UGV_Rover/ros2_ws` 并执行以下两条命令。使用与实车隔离的空闲域，所有消费端设置 `use_sim_time:=true`。
+
+```bash
+source install/setup.bash
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=87
+```
+
+若需建图，先单独构建 `colcon build --packages-select ugv_slam` 并重新加载环境，然后运行 `ros2 launch ugv_slam ugv_cartographer.launch.py use_sim_time:=true`。只测局部里程计时跳过此步。另一终端回放已有录包。
+
+```bash
+ros2 launch ugv_odom replay_odom.launch.py \
+  bag:=$PWD/../data/drive_tests/20261228-104209-ld_drive_01 odom_source:=raw
+```
+
+回放只提供 `/clock`、静态 TF、底盘里程计、扫描和底盘 IMU。改用 `odom_source:=fused` 会额外读取 RF2O、VINS 位姿和健康状态，按当前默认配置重新融合。启动文件不回放历史 `/tf`、`/odom`、`/odom/fused` 和速度命令，也不启动串口。使用录包内的静态 TF 即可。
+
+### 录制与验收
+
+实车联调时保持各终端在实车 ROS 域。加载环境后运行 `ros2 param get /odom_interface odom_source` 确认来源，`ros2 topic info /odom -v` 应只有一个发布者。`ros2 run tf2_ros tf2_echo odom base_lidar_link` 应持续更新。多个节点可以发布不同的 TF 边。
+
+```bash
+# 示例对应 ./scripts/run.sh odom_source:=fused
+./scripts/record.sh fusion_drive_01
+# 停车、Ctrl+C 并等待写盘完成。默认底盘模式请用 --source raw
+python3 scripts/check_odom.py --source fused ../data/drive_tests/*-fusion_drive_01
+```
+
+检查脚本要求未压缩的 SQLite3 包。选中源、`/odom`、对应 TF 的同戳匹配率和扫描时间覆盖率均须达到 99%，匹配数据必须一致。它也检查固定外参链、冲突父帧、TF 最大间隔和消息年龄。回放重录时给 `ros2 bag record` 加 `--use-sim-time`。历史包缺少 `/odom` 时先通过回放入口重录。接口检查不评估轨迹精度。
+
+## LD06 与 RF2O 时间补偿
+
+### 消息时间
 
 - 本车的 LD06 顺时针扫描。驱动按采集顺序发布 `/scan`，角度从 2π 递减到 0，`time_increment` 为正。消费端按 `angle_min + i * angle_increment` 计算方位。内置计数器会回绕，首束时间由 Jetson 接收相邻串口包的系统时间插值估算，仍含传输延迟。
 - `scan_time` 表示相邻两圈首束的时间差。单圈跨度由该圈首末采样确定，丢掉一圈也不拉长下一圈的光束间隔。刷新率由雷达决定，驱动以 250 Hz 检查已完成的扫描。
 - RF2O 在 `ld06_grid:=true` 时接受两种角度顺序。原始 `/odom/laser` 沿用对应的 `/scan` 时间戳。对齐节点和[在线融合](../ugv_localization/README.md)分别读取原始话题，各自对首束时间加一次 `laser_offset_ms`。该值描述激光运动与底盘航向的最佳时间对齐，不能用消息接收延迟直接代替。两个节点可独立开关，使用 `align_odom:=false` 或 `use_fusion:=false`。
 
-## 复测步骤
+### 复测步骤
 
 在 Jetson 上用两个终端进入 `~/UGV_Rover/ros2_ws`。首次部署用 `./scripts/build_odom.sh` 构建。若手工构建，先从仓库根目录执行 `git submodule update --init --recursive`，再编译 `ldlidar_stl_ros2`、`rf2o_laser_odometry`、`ugv_bringup`、`ugv_odom` 和 `ugv_localization`。
 
@@ -17,7 +74,7 @@
 | `./scripts/record.sh ld_clock_01` | 原地左转 2–3 秒、停 2 秒、右转 2–3 秒、停 2 秒。交替 5–6 轮，穿插两档转速。用于拟合。 |
 | `./scripts/record.sh ld_drive_01` | 正常行驶 45–60 秒，连续走 S 弯或 8 字，中间两次减速、停车、再起步。用于独立复核，终点自由。 |
 
-## 离线检查
+### 离线检查
 
 从同一工作区执行。只能读取未压缩的 SQLite3 录包，无需启动机器人。
 
@@ -37,7 +94,7 @@ done
 - `offset_ms` 是应加到原始 RF2O 时间戳上的总量。检查 `clock=first_ray`、`matched`、`scan_gaps_over_150ms` 和 `warnings`。两秒分块重采样得到的 `block_range_ms` 只反映样本不确定性。旧时钟、转向样本不足或解不稳定会返回非零状态。
 - 用第一组的拟合值作为 `--reference-ms` 复核第二组的 `reference_excited_mae_deg`。结合两组解的范围和相对默认值的改善决定是否修改配置。三路精确配对率还受 VINS 是否健康影响，不能独立证明补偿正确。
 
-## 2026-12-28 车载复测
+### 2026-12-28 车载复测
 
 本车采用 **首束时间 +80 ms**，旧发布时钟保留 −75 ms。两者均相对于 `/odom/raw`。切换底盘时间源或传感器后应复测。原始 `/scan` 和 `/odom/laser` 不加偏移。
 

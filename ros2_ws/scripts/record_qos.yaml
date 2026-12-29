@@ -16,6 +16,7 @@
   depth: 12
   reliability: best_effort
   durability: volatile
+/odom: *chassis
 /odom/fused: *chassis
 /odom/laser: &base
   history: keep_last

@@ -1,8 +1,8 @@
 # 车载里程计融合
 
-## 在线旁路运行
+## 在线运行
 
-在 Jetson 上从 `~/UGV_Rover/ros2_ws` 执行 `./scripts/run.sh`。三路启动默认包含 `online_fusion`，无需再起第二份。融合节点只订阅传感器结果与静态 TF，不发布 TF 或控制指令。现有底盘 TF、Cartographer 与遥控链路保持原样。
+在 Jetson 上从 `~/UGV_Rover/ros2_ws` 执行 `./scripts/run.sh`。三路启动默认包含 `online_fusion`，无需再起第二份。融合节点只订阅传感器结果与静态 TF，不发布 TF 或控制指令。独立的 [odom_interface](../ugv_odom/README.md) 同时发布 `/odom` 和 `odom → base_footprint`，默认选择底盘。使用 `./scripts/run.sh odom_source:=fused` 可让导航使用融合位姿。
 
 | 话题 | 行为 |
 | --- | --- |
@@ -17,7 +17,7 @@
 
 `gain` 顺序为车体纵向、横向、航向。两路采样区间不同，不能直接把快照中的增益相加来推算某一帧的底盘权重。`sensor_q` 反映传感器支持度，`quality` 是经时效、残差、恢复衰减后的评分，实际采用量以 `gain` 为准。`anchor` 表示建立增量参考，`quiet` 或 `stationary_hold` 表示静止抑制，`missing_quality` 表示同帧扫描或健康消息未及时到达。运动时检查 `updates` 是否增长。诊断按周期采样，不能用快照行数替代累计次数。
 
-启动参数 `fusion_config` 和 `oak_rectified_json` 分别覆盖默认的 `config/adaptive.yaml` 和相机标定 `rectified.json`。融合与 VINS 共用 `vins_config` 目录的 `vio.yaml`。三路启动的 `laser_offset_ms` 覆盖首束补偿。修改安装位置后同时更新 `oak_extrinsics`。关闭融合用 `use_fusion:=false`。
+启动参数 `fusion_config` 和 `oak_rectified_json` 分别覆盖默认的 `config/adaptive.yaml` 和相机标定 `rectified.json`。融合与 VINS 共用 `vins_config` 目录的 `vio.yaml`。三路启动的 `laser_offset_ms` 覆盖首束补偿。修改安装位置后同时更新 `oak_extrinsics`。在默认底盘模式下可用 `use_fusion:=false` 关闭融合。
 
 ## 验证与回放
 
