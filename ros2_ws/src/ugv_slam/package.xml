@@ -16,7 +16,6 @@
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>ugv_bringup</exec_depend>
   <exec_depend>ugv_description</exec_depend>
-  <exec_depend>ugv_localization_py</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>
