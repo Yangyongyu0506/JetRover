@@ -44,6 +44,8 @@ ros2 launch ugv_odom replay_odom.launch.py \
 
 回放先合并录包内的固定外参，再发布测量数据，避免录制器发现 `/tf_static` 较晚导致开头缺少坐标变换。请勿同时启动实车的状态发布器。若固定外参在包内发生变化、缺少雷达安装链或存在静态 `map → odom`，回放会报错。
 
+回放启动时，`/clock` 暂停在录包起点，等所选里程计节点订阅输入和时钟后再留 3 秒供下游发现话题，随后自动播放。启动超过 20 秒会报错。若要完整重录，请先开录制器。导航端应等到能按扫描时间查到 `map → base_lidar_link` 再启用全局导航。只做局部测试时检查 `odom → base_lidar_link`。
+
 ### 录制与验收
 
 实车联调时保持各终端在实车 ROS 域。加载环境后运行 `ros2 param get /odom_interface odom_source` 确认来源，`ros2 topic info /odom -v` 应只有一个发布者。`ros2 run tf2_ros tf2_echo odom base_lidar_link` 应持续更新。多个节点可以发布不同的 TF 边。

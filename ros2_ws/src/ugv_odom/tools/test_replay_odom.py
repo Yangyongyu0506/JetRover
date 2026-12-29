@@ -13,7 +13,30 @@ from tf2_msgs.msg import TFMessage
 
 
 LAUNCH = Path(__file__).resolve().parents[1] / 'launch/replay_odom.launch.py'
-recorded_mounts = runpy.run_path(str(LAUNCH))['recorded_mounts']
+REPLAY = runpy.run_path(str(LAUNCH))
+recorded_mounts = REPLAY['recorded_mounts']
+inputs_ready = REPLAY['inputs_ready']
+
+
+@pytest.mark.parametrize('source', ['raw', 'fused'])
+def test_wait_for_selected_pipeline(source):
+    listeners = {topic: ['rosbag2_recorder'] for topic in ('/clock', '/odom/raw', '/odom/fused')}
+
+    def endpoints(topic):
+        return [SimpleNamespace(node_name=name) for name in listeners[topic]]
+
+    node = SimpleNamespace(get_subscriptions_info_by_topic=endpoints)
+    assert not inputs_ready(node, source)
+    listeners['/odom/' + source].append('odom_interface')
+    assert not inputs_ready(node, source)
+    listeners['/clock'].append('odom_interface')
+    if source == 'fused':
+        assert not inputs_ready(node, source)
+        listeners['/odom/raw'].append('adaptive_odometry')
+        assert not inputs_ready(node, source)
+        listeners['/clock'].append('adaptive_odometry')
+    assert inputs_ready(node, source)
+    assert not inputs_ready(node, 'fused' if source == 'raw' else 'raw')
 
 
 def edge(parent, child, x=0.):

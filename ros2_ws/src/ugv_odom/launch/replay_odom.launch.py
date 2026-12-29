@@ -1,12 +1,17 @@
 """Supply the navigation interface from a recording without opening hardware."""
+import asyncio
+import os
 from pathlib import Path
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, Shutdown
+from launch.actions import (
+    DeclareLaunchArgument, ExecuteProcess, OpaqueCoroutine, OpaqueFunction, Shutdown,
+)
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.ros_adapters import get_ros_node
 from rclpy.serialization import deserialize_message
+from rosbag2_interfaces.srv import Resume
 import rosbag2_py
 from tf2_msgs.msg import TFMessage
 from tf2_ros import StaticTransformBroadcaster
@@ -40,6 +45,39 @@ def recorded_mounts(bag):
     return list(mounts.values())
 
 
+def inputs_ready(node, source):
+    """Wait for the selected pipeline, even if an unrelated recorder is already listening."""
+    def listens(name, topic):
+        return any(ep.node_name == name for ep in node.get_subscriptions_info_by_topic(topic))
+
+    required = [('odom_interface', '/odom/' + source)]
+    if source == 'fused':
+        required.append(('adaptive_odometry', '/odom/raw'))
+    return all(listens(name, topic) and listens(name, '/clock') for name, topic in required)
+
+
+async def resume_player(context, player, source):
+    """Hold simulation time at the first sample during DDS discovery."""
+    node = get_ros_node(context)
+    client = node.create_client(Resume, f'/{player}/resume')
+
+    async def start():
+        while not (client.service_is_ready() and inputs_ready(node, source)):
+            await asyncio.sleep(.1)
+        # Recorders using --use-sim-time only subscribe after their first /clock.
+        # Allow discovery on the output side too, without advancing or rewinding time.
+        await asyncio.sleep(3.)
+        response = client.call_async(Resume.Request())
+        while not response.done():
+            await asyncio.sleep(.05)
+        response.result()
+
+    try:
+        await asyncio.wait_for(start(), timeout=20.)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError(f'Timed out starting {source} odometry replay') from exc
+
+
 def replay(context):
     bag = Path(LaunchConfiguration('bag').perform(context)).expanduser().resolve()
     if not (bag / 'metadata.yaml').is_file():
@@ -63,11 +101,13 @@ def replay(context):
             additional_env={'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'},
             parameters=[{'use_sim_time': True}],
         ))
+    player = f'ugv_odom_player_{os.getpid()}'
     nodes.append(ExecuteProcess(
-        cmd=['ros2', 'bag', 'play', str(bag), '--clock', '200', '--delay', '2',
-             '--disable-keyboard-controls', '--topics', *topics],
+        cmd=['ros2', 'bag', 'play', str(bag), '--clock', '200', '--start-paused',
+             '--disable-keyboard-controls', '--topics', *topics, '--remap', f'__node:={player}'],
         output='screen', on_exit=Shutdown(reason='Odometry replay ended'),
     ))
+    nodes.append(OpaqueCoroutine(coroutine=resume_player, args=[player, source]))
     return nodes
 
 
