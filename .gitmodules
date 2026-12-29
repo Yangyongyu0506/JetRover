@@ -13,3 +13,7 @@
 	path = ros2_ws/src/VINS-Fusion-ROS2
 	url = https://github.com/Yangyongyu0506/VINS-Fusion-ROS2.git
 	branch = jetrover
+[submodule "ros2_ws/src/navigation2"]
+	path = ros2_ws/src/navigation2
+	url = ../navigation2.git
+	branch = humble

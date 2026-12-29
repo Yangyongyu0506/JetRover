@@ -1,6 +1,6 @@
 # JetRover — UGV 上位机 ROS 2 工作区
 
-Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定四个 Git 子模块的提交。
+Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定五个 Git 子模块的提交。
 
 ## 克隆与构建
 
@@ -236,13 +236,14 @@ bags=(../data/drive_tests/20261227-20*-fused_*)
 | [VINS-Fusion-ROS2](https://github.com/Yangyongyu0506/VINS-Fusion-ROS2/tree/jetrover)、ugv_vins | OAK 双目和 IMU，发布 /vins/odometry 和 /vins/imu_propagate |
 | ugv_odom | 三路联合启动，含 tools/verify_bag.py 和独立仿真测试 tools/test_rf2o.py |
 | ugv_localization | 在线发布 /odom/fused 和 /odom/fusion_status，离线对照自适应融合、固定权重和 EKF |
+| [navigation2](https://github.com/Yangyongyu0506/navigation2/tree/humble) | ROS 2 Humble 的 Nav2 导航栈源码，单独构建 |
 | ugv_slam、ugv_nav | 建图与导航，单独部署 |
 
 轮式独占 odom → base_footprint 动态 TF。激光位姿为 laser_odom → base_footprint。VINS 位姿为 vins_world → vins_body，参考点在 OAK IMU，平移按 RGB 光心近似。比较前要换算车体参考点、对齐起点和时间戳。VINS 没有填充角速度和有效协方差。
 
 单独运行 VINS 可用 `ros2 launch ugv_vins oak_vins.launch.py`，离线回放时加 `camera:=false`。在独立 ROS 域仅回放左右校正图像和 /oak/imu/data，避免回放速度指令。校验三路静态采集可运行 `python3 ros2_ws/src/ugv_odom/tools/verify_bag.py <录包目录>`。
 
-维护子模块时，先在对应 fork 的 jetrover 分支提交并推送，再在主仓库提交子模块指针。部署机器执行 `git pull --ff-only` 和 `git submodule update --init --recursive` 后重新构建。
+更新子模块时，先确认目标提交已推送到对应远端，再在主仓库提交子模块指针。`navigation2` 使用 `humble` 分支，VINS、LD06 和 RF2O 的 fork 使用 `jetrover` 分支。部署机器执行 `git pull --ff-only` 和 `git submodule update --init --recursive` 后重新构建。
 
 ## 串口协议摘要
 
