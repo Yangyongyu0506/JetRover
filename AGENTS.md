@@ -4,7 +4,9 @@ Repository guidance for autonomous coding agents. Scope: `ugv_ros/` (ROS 2 upper
 
 ## Mandatory GitHub workflow for every agent
 
-Complete this workflow after each development task that changes repository files, including documentation. Work locally in JetRover on `main`. Deploy to `waveshare` only through GitHub using `git push` and `git pull --ff-only`.
+**Before every development task**, run `git fetch origin`, `git status -sb`, `git rev-list --left-right --count HEAD...origin/main` and `git submodule status --recursive` both locally and on `waveshare` (`/home/nvidia/UGV_Rover`). Check submodules for uncommitted changes and unpublished commits too. Review and commit pending local project changes separately, then push all outstanding local commits using the workflow below. Fast-forward any behind checkout and synchronize submodules. If Jetson has unique work, histories diverge or a file's ownership is unclear, preserve the work and resolve the discrepancy before proceeding. Start development only when both worktrees are clean, both `main` branches match GitHub and all submodules match their published pins.
+
+After each task that changes repository files, including documentation, complete the workflow below. Work locally in JetRover on `main`. Deploy to `waveshare` only through GitHub using `git push` and `git pull --ff-only`.
 
 **Never use scp, rsync, SFTP, SSH file writes, copied patches, archives or equivalent transfers to synchronize code.** This includes scripts, launch files, configuration, documentation and submodule sources. SSH and ssh_mcp may run Git, build, test and inspection commands on the robot. Only data that cannot be uploaded to GitHub, such as private calibration measurements, restricted model weights or raw recordings, may be transferred separately by scp or rsync. Keep those files outside version control, preferably under `data/`. Never bundle code with them.
 
