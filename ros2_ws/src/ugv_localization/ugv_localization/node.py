@@ -82,8 +82,8 @@ class FusionNode(Node):
 
     def report(self):
         status = self.engine.status(self.get_clock().now().nanoseconds)
-        self.diagnostics.publish(String(data=json.dumps(status, allow_nan=False,
-                                                       separators=(',', ':'))))
+        payload = json.dumps(status, allow_nan=False, separators=(',', ':'))
+        self.diagnostics.publish(String(data=payload))
         if status['base']['reason'] in ('missing', 'stale'):
             self.get_logger().warning('Waiting for fresh chassis odometry. No extrapolation.',
                                       throttle_duration_sec=5.)

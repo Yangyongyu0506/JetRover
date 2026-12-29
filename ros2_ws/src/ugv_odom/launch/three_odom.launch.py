@@ -55,7 +55,7 @@ def generate_launch_description():
         DeclareLaunchArgument('oak_rectified_json', default_value='',
                               description='Optional rectified.json for the installed OAK'),
         DeclareLaunchArgument('laser_offset_ms', default_value='80.0',
-                              description='Add to the LD06 first-ray stamp to match chassis yaw (ms).'),
+                              description='LD06 first-ray offset to match chassis yaw (ms)'),
         DeclareLaunchArgument('prediction_offset_ms', default_value='25.0'),
         DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
         # Reject inconsistent settings before opening any hardware.
@@ -92,8 +92,10 @@ def generate_launch_description():
              additional_env={'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'},
              parameters=[{
                  'config': ParameterValue(LaunchConfiguration('fusion_config'), value_type=str),
-                 'rectified': ParameterValue(LaunchConfiguration('oak_rectified_json'), value_type=str),
-                 'settings': PathJoinSubstitution([LaunchConfiguration('vins_config'), 'vio.yaml']),
+                 'rectified': ParameterValue(
+                     LaunchConfiguration('oak_rectified_json'), value_type=str),
+                 'settings': PathJoinSubstitution(
+                     [LaunchConfiguration('vins_config'), 'vio.yaml']),
                  'laser_offset_ms': ParameterValue(LaunchConfiguration('laser_offset_ms'),
                                                    value_type=float),
              }]),
