@@ -50,7 +50,7 @@ source ros2_ws/install/setup.bash
 
 构建默认使用两个编译任务，内存紧张时设置 `JOBS=1`。脚本跳过仿真测试包 `nav2_system_tests`，并检查每个运行包是否解析到本工作区的 `install/<包名>`。更新这两个子模块的版本后重新运行构建脚本。
 
-在 Jetson 上启动 `nav2_bringup` 的 `bringup_launch.py` 时，建议显式传入 `use_composition:=False`。隔离测试中，非组合模式能完成路径规划并正常退出。默认组合模式也能规划，但停止容器时出现过超时，手动卸载组件后退出时出现过崩溃。
+Jetson 默认使用组合模式（`use_composition:=True`）。本仓库的 Nav2 fork 在 `bringup_launch.py` 中使用 Humble 的 `component_container_mt`，让定位和导航组件共用一个进程和多线程执行器。生命周期管理器卸载时会注销关闭回调。需要分进程调试时可传入 `use_composition:=False`。
 
 ## 运行与分包
 
