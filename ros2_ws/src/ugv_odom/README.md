@@ -6,7 +6,7 @@
 
 | 接口 | 唯一发布方 | 使用约定 |
 | --- | --- | --- |
-| `map → odom` | 建图时用 Cartographer，已有地图定位时用 AMCL，二选一 | 只启动里程计时没有这条边。不要补静态单位变换。 |
+| `map → odom` | 全局定位或建图节点，如 AMCL、Cartographer、SLAM Toolbox，同一时刻只选一个 | 只启动里程计时没有这条边。不要补静态单位变换。 |
 | `odom → base_footprint`、`/odom` | `/odom_interface` | 同一帧的时间戳和位姿完全一致。`nav_msgs/msg/Odometry` 的速度在车体坐标系下表达。默认约 50 Hz，可靠、易失。 |
 | `base_footprint → base_link → base_lidar_link` | `robot_state_publisher` | 固定外参通过 `/tf_static` 发布。`base_imu_link` 和 `3d_camera_link` 也挂在 `base_link` 下。 |
 | `/scan` | LD06 | `sensor_msgs/msg/LaserScan`，坐标系为 `base_lidar_link`。 |
@@ -40,7 +40,9 @@ ros2 launch ugv_odom replay_odom.launch.py \
   bag:=$PWD/../data/drive_tests/20261228-104209-ld_drive_01 odom_source:=raw
 ```
 
-回放只提供 `/clock`、静态 TF、底盘里程计、扫描和底盘 IMU。改用 `odom_source:=fused` 会额外读取 RF2O、VINS 位姿和健康状态，按当前默认配置重新融合。启动文件不回放历史 `/tf`、`/odom`、`/odom/fused` 和速度命令，也不启动串口。使用录包内的静态 TF 即可。
+回放只提供 `/clock`、静态 TF、底盘里程计、扫描和底盘 IMU。改用 `odom_source:=fused` 会额外读取 RF2O、VINS 位姿和健康状态，按当前默认配置重新融合。启动文件不回放历史 `/tf`、`/odom`、`/odom/fused` 和速度命令，也不启动串口。
+
+回放先合并录包内的固定外参，再发布测量数据，避免录制器发现 `/tf_static` 较晚导致开头缺少坐标变换。请勿同时启动实车的状态发布器。若固定外参在包内发生变化、缺少雷达安装链或存在静态 `map → odom`，回放会报错。
 
 ### 录制与验收
 
