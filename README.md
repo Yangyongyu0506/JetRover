@@ -1,6 +1,6 @@
 # JetRover — UGV 上位机 ROS 2 工作区
 
-Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定五个 Git 子模块的提交。
+Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定六个 Git 子模块的提交。
 
 ## 克隆与构建
 
@@ -34,6 +34,21 @@ git submodule update --init --recursive
 默认雷达端口为 `/dev/ttyACM0`。其他机器可用 `./ros2_ws/scripts/run.sh lidar_port:=/dev/ttyUSB0` 覆盖。单独启动 LD19 时也可传入同名参数。
 
 构建脚本默认使用两个编译任务，低内存机器可设置 `JOBS=1`。VINS 使用 Ceres CPU 求解器，直接读取 mono8。默认优先使用 Jetson 的 `/usr/local/lib/cmake/opencv4`，可用 `OpenCV_DIR` 指定其他位置。板载验证使用 Ceres 2.0、OpenCV 4.10、系统 DepthAI ROS 驱动 2.12.2。构建范围限于三路里程计及其车载依赖，跳过 depthai-ros 源码、global_fusion、loop_fusion 和导航组件。
+
+## 从源码部署 Nav2 和 SLAM Toolbox
+
+Jetson 从子模块构建 Nav2 和 SLAM Toolbox。Humble 的 `ros-humble-slam-toolbox` 依赖二进制版 `ros-humble-nav2-map-server`，请勿单独装回。迁移旧机器时先模拟卸载并检查受影响的包，保留源码构建依赖，避免运行 `apt autoremove`。
+
+```bash
+# 从仓库根目录执行。首次部署可用已初始化的 rosdep 补齐外部依赖
+source /opt/ros/humble/setup.bash
+rosdep install --from-paths $(colcon list --base-paths ros2_ws/src/{navigation2,slam_toolbox} --packages-skip nav2_system_tests --paths-only) --ignore-src --rosdistro humble
+./ros2_ws/scripts/build_nav2.sh
+source ros2_ws/install/setup.bash
+./ros2_ws/scripts/build_nav2.sh --check
+```
+
+构建默认使用两个编译任务，内存紧张时设置 `JOBS=1`。脚本跳过仿真测试包 `nav2_system_tests`，并检查每个运行包是否解析到本工作区的 `install/<包名>`。更新这两个子模块的版本后重新运行构建脚本。
 
 ## 运行与分包
 
@@ -239,6 +254,7 @@ bags=(../data/drive_tests/20261227-20*-fused_*)
 | ugv_odom | 三路联合启动，含 tools/verify_bag.py 和独立仿真测试 tools/test_rf2o.py |
 | ugv_localization | 在线发布 /odom/fused 和 /odom/fusion_status，离线对照自适应融合、固定权重和 EKF |
 | [navigation2](https://github.com/Yangyongyu0506/navigation2/tree/humble) | ROS 2 Humble 的 Nav2 导航栈源码，单独构建 |
+| [slam_toolbox](https://github.com/SteveMacenski/slam_toolbox/tree/2.6.10) | 2.6.10，与 Nav2 一起从源码构建 |
 | ugv_slam、ugv_nav | 建图与导航，单独部署 |
 
 激光位姿为 laser_odom → base_footprint。VINS 位姿为 vins_world → vins_body，参考点在 OAK IMU，平移按 RGB 光心近似。这两路不发布车体 TF。比较前要换算车体参考点、对齐起点和时间戳。VINS 没有填充角速度和有效协方差。

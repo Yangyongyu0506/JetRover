@@ -17,3 +17,6 @@
 	path = ros2_ws/src/navigation2
 	url = ../navigation2.git
 	branch = humble
+[submodule "ros2_ws/src/slam_toolbox"]
+	path = ros2_ws/src/slam_toolbox
+	url = https://github.com/SteveMacenski/slam_toolbox.git
