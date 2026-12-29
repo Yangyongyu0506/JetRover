@@ -78,6 +78,15 @@ async def resume_player(context, player, source):
         raise RuntimeError(f'Timed out starting {source} odometry replay') from exc
 
 
+def player_exited(event, context):
+    """Stop consumers at end of bag without issuing a second shutdown on Ctrl+C."""
+    if context.is_shutdown:
+        return None
+    if event.returncode:
+        raise RuntimeError(f'Odometry player exited with code {event.returncode}')
+    return [Shutdown(reason='Odometry replay ended')]
+
+
 def replay(context):
     bag = Path(LaunchConfiguration('bag').perform(context)).expanduser().resolve()
     if not (bag / 'metadata.yaml').is_file():
@@ -105,7 +114,7 @@ def replay(context):
     nodes.append(ExecuteProcess(
         cmd=['ros2', 'bag', 'play', str(bag), '--clock', '200', '--start-paused',
              '--disable-keyboard-controls', '--topics', *topics, '--remap', f'__node:={player}'],
-        output='screen', on_exit=Shutdown(reason='Odometry replay ended'),
+        output='screen', on_exit=player_exited,
     ))
     nodes.append(OpaqueCoroutine(coroutine=resume_player, args=[player, source]))
     return nodes

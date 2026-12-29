@@ -18,6 +18,18 @@ recorded_mounts = REPLAY['recorded_mounts']
 inputs_ready = REPLAY['inputs_ready']
 
 
+def test_player_shutdown():
+    exited = REPLAY['player_exited']
+    context = SimpleNamespace(is_shutdown=False)
+    event = SimpleNamespace(returncode=0)
+    assert len(exited(event, context)) == 1
+    event.returncode = 1
+    with pytest.raises(RuntimeError, match='code 1'):
+        exited(event, context)
+    context.is_shutdown = True
+    assert exited(event, context) is None
+
+
 @pytest.mark.parametrize('source', ['raw', 'fused'])
 def test_wait_for_selected_pipeline(source):
     listeners = {topic: ['rosbag2_recorder'] for topic in ('/clock', '/odom/raw', '/odom/fused')}
