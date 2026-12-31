@@ -101,6 +101,7 @@ class OnlineFusion:
                         offset_ms=1000.*stream.offset[source])
             for key in ('sensor_q', 'age_q', 'innovation_q', 'warm_q', 'slip_xy', 'slip_yaw',
                         'conflict_xy', 'conflict_yaw', 'near_q', 'visibility_q', 'overlap',
+                        'speed_m_s', 'yaw_support', 'yaw_scale', 'pivot_rad_s',
                         'tracked', 'stereo', 'current_inliers', 'mean_reprojection_px'):
                 if key in row:
                     info[key] = float(row[key])

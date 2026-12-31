@@ -298,3 +298,63 @@ def test_front_obstruction_uses_mount_and_unfiltered_returns_without_blinding_on
                                                 blocked.score(p), scan=blocked))
     assert record['sensor_q'] <= .2
     assert record['gain_x'] <= CFG['gain']['laser'][0]*.2
+
+
+def yaw_interval(source, speed, rate, measured, *, quality=1., reversal=False,
+                 live=False, cfg=CFG):
+    f = Fusion(cfg, live=live)
+    # End the measured interval at 0.6 s, then stop before the aid arrives.
+    for i in range(36):
+        t = .02*i
+        u = min(.6, t)
+        yaw = rate*u + (.02 if reversal and i == 25 else 0.)
+        f.base(Observation(t, t, (speed*u, 0., yaw)))
+        if i == 22:
+            f.observe(source, Observation(.4, .44, (.4*speed, 0., .4*rate), quality))
+            # Simulate a previously warmed-up sensor.
+            f.run[source] = 1.
+    row = f.observe(source, Observation(.6, .71, (.6*speed, 0., .4*rate+.2*measured), quality))
+    out = f.base(Observation(.72, .72, (.6*speed, 0., .6*rate)))
+    return row, out
+
+
+@pytest.mark.parametrize('source', ['laser', 'vins'])
+def test_yaw_boost_uses_measured_motion_and_respects_quality(source):
+    original = deepcopy(CFG)
+    original.pop('yaw_motion')
+    old, baseline = yaw_interval(source, -.2, 0., .02, cfg=original)
+    new, out = yaw_interval(source, -.2, 0., .02)
+    assert new['speed_m_s'] == pytest.approx(.2)
+    assert new['gain_yaw'] == pytest.approx(.16)
+    assert out['adaptive_yaw'] == pytest.approx(.16*.02*.2)
+    assert baseline['adaptive_yaw'] == pytest.approx(old['gain_yaw']*.02*.2)
+    assert new['gain_x'] == old['gain_x'] and new['gain_y'] == old['gain_y']
+    assert out['scored_yaw'] == baseline['scored_yaw']
+    assert yaw_interval(source, .2, 0., .02, quality=.5)[0]['yaw_scale'] == 1.
+    assert yaw_interval(source, .2, 0., .02, reversal=True)[0]['yaw_scale'] == 1.
+    assert yaw_interval(source, .2, 0., .15)[0]['yaw_scale'] == 1.
+
+
+@pytest.mark.parametrize('direction', [-1., 1.])
+def test_steady_pivot_calibration_once_in_adaptive_only(direction):
+    w = .5*direction
+    for live in (False, True):
+        row, out = yaw_interval('laser', 0., w, w, live=live)
+        assert row['gain_yaw'] == pytest.approx(.01)
+        assert row['pivot_rad_s'] == pytest.approx(.004*w)
+        assert out['adaptive_yaw'] == pytest.approx(.6*w+.2*.004*w)
+        if not live:
+            assert out['fixed_yaw'] == pytest.approx(.6*w)
+    assert yaw_interval('vins', 0., w, w)[0]['pivot_rad_s'] == 0.
+    assert yaw_interval('laser', 0., w, w, quality=.5)[0]['pivot_rad_s'] == 0.
+    assert yaw_interval('laser', 0., w, w, reversal=True)[0]['pivot_rad_s'] == 0.
+    assert yaw_interval('laser', 0., .01, -.01)[0]['pivot_rad_s'] == 0.
+
+
+@pytest.mark.parametrize('key,value', [('speed_m_s', [.1, .1]), ('laser', [1., 6.]),
+                                       ('pivot_fraction', float('nan'))])
+def test_invalid_yaw_motion_config(key, value):
+    cfg = deepcopy(CFG)
+    cfg['yaw_motion'][key] = value
+    with pytest.raises(ValueError):
+        Fusion(cfg)

@@ -117,6 +117,21 @@ class Fusion:
         if (any(g.shape != (3,) or not np.all(np.isfinite(g)) or np.any(g < self.gains[k])
                 for k, g in self.peak.items()) or max(sum(self.peak.values())) > 1):
             raise ValueError('Peak gains must dominate nominal gains and leave wheel share')
+        self.yaw_motion = cfg.get('yaw_motion')
+        if self.yaw_motion is not None:
+            policy = self.yaw_motion
+            for key in ('speed_m_s', 'rate_difference_rad_s'):
+                low, high = policy[key]
+                if not 0 <= low < high < float('inf'):
+                    raise ValueError(f'Invalid yaw_motion range: {key}')
+            if not (0 <= policy['pivot_fraction'] <= .02
+                    and 0 <= cfg['consensus']['min_quality'] < 1):
+                raise ValueError('Invalid pivot correction or quality threshold')
+            for source, gain in self.gains.items():
+                slow, fast = policy[source]
+                if not (0 <= slow <= 1 <= fast < float('inf')
+                        and fast*gain[2] <= self.peak[source][2]):
+                    raise ValueError(f'Invalid yaw_motion multipliers: {source}')
         self.stationary_since = None
         # The time window normally holds ~34 steps at 50 Hz. Also cap by
         # count so an input flood with tiny timestamp increments is bounded.
@@ -211,26 +226,53 @@ class Fusion:
                 return x, y, a.raw[2]+u*delta(a.raw, b.raw)[2]
         return None
 
-    def _correct(self, start, end, source, residual, quality, actual):
+    def _yaw_motion(self, source, start, end, p0, p1, wheel, sensor, quality, row):
+        """Schedule yaw on the measured interval, including during delayed braking."""
+        policy = self.yaw_motion
+        dt = end-start
+        speed = hypot(*wheel[:2])/dt
+        driving = ramp(speed, *policy['speed_m_s'])
+        mid = self._wheel((start+end)/2)
+        # Compare half-interval turn rates to detect reversals hidden by a
+        # near-zero net turn. Wrap the two angles independently at +/- pi.
+        swing = 2*abs(delta(p0, mid)[2]-delta(mid, p1)[2])/dt
+        disagreement = abs(wheel[2]-sensor[2])/dt
+        steady = 1-ramp(max(swing, disagreement), *policy['rate_difference_rad_s'])
+        support = steady*ramp(quality, self.cfg['consensus']['min_quality'], 1.)
+        slow, fast = policy[source]
+        scale = slow+(1-slow)*driving+(fast-1)*driving*support
+        row.update(speed_m_s=speed, yaw_support=support, yaw_scale=scale)
+
+        # Apply calibration once on non-overlapping laser intervals. Only
+        # compensate the turn seen by both sensors, never opposing rotations.
+        pivot = 0.
+        if source == 'laser' and wheel[2]*sensor[2] > 0:
+            common = min((wheel[2], sensor[2]), key=abs)
+            pivot = common/dt*policy['pivot_fraction']*(1-driving)*support*quality
+        return scale, pivot
+
+    def _correct(self, start, end, source, residual, quality, actual, pivot):
         # Each interval is consumed once. A later correction from the other
         # sensor adds to the same raw-wheel baseline, never to a fused residual.
         if self.live:
             if not actual.any():
                 return
-            weights = actual
+            weights = actual[None, :]
         else:
             gain = self.gains[source]
             weights = np.zeros((len(MODES), 3))
             weights[MODES.index('fixed')] = gain
             weights[MODES.index(source+'_only')] = weights[MODES.index('scored')] = gain*quality
             weights[MODES.index('adaptive')] = actual
+        correction = weights*residual
+        correction[self.modes.index('adaptive'), 2] += pivot
         for i in range(1, len(self.history)):
             prior, step = self.history[i-1], self.history[i]
             if step.stamp <= start:
                 continue
             overlap = min(step.stamp, end)-max(prior.stamp, start)
             if overlap > 0:
-                step.increments += weights*residual*overlap
+                step.increments += correction*overlap
             step.poses = integrate(prior.poses, step.increments)
 
     def observe(self, source, sample):
@@ -293,12 +335,20 @@ class Fusion:
             return row
         slip, faulty = self.consensus.compare(source, receipt-self.cfg['age_s'][1])
         nominal = self.gains[source]*q
+        pivot = 0.
+        if self.yaw_motion is not None and nominal[2] > 0:
+            scale, pivot = self._yaw_motion(source, old.stamp, t, p0, p1, wheel, sensor, q, row)
+            nominal[2] *= scale
+            pivot *= (1-slip[2])*(1-faulty[2])
         actual = ((1-slip)*nominal + slip*self.peak[source]*confidence*age*warm)*(1-faulty)
         stationary = t-self.stationary_since >= self.cfg['stationary']['min_s']
         if stationary:
             # When stationary, each component needs sustained, independent
             # support from both sensors. A lone laser transient cannot move us.
             actual[slip < .5] = 0.
+        if stationary or actual[2] == 0.:
+            pivot = 0.
+        row['pivot_rad_s'] = pivot
         active = bool(np.any(actual > 0.))
         reason = 'update' if active else ('stationary_hold' if stationary else 'suppressed')
         row.update(reason=reason, sensor_q=confidence, age_q=age, warm_q=warm,
@@ -306,6 +356,6 @@ class Fusion:
                    conflict_xy=faulty[0], conflict_yaw=faulty[2])
         for axis, gain in zip(AXES, actual):
             row['gain_'+axis] = gain
-        self._correct(old.stamp, t, source, residual, q, actual)
+        self._correct(old.stamp, t, source, residual, q, actual, pivot)
         self.last[source] = (t, q if active else 0.)
         return row

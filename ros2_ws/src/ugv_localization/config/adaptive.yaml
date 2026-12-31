@@ -4,10 +4,19 @@ camera: '1944301041C9067E00'
 offset_ms: {base: 0, laser: -75, vins: 15}
 # First-ray LD06 to /odom/raw, fitted on ld_clock_01 and ld_drive_01 (ms).
 first_ray_laser_ms: 80
-# Component-wise maximum shares [forward, lateral, yaw]. Wheel retains the rest.
+# Nominal shares [forward, lateral, yaw]. Wheel retains the rest.
 gain:
   laser: [0.52, 0.32, 0.04]
   vins: [0.28, 0.16, 0.08]
+# Adaptive branch only. Remove yaw_motion to reproduce the previous policy.
+yaw_motion:
+  speed_m_s: [0.08, 0.18]
+  rate_difference_rad_s: [0.04, 0.12]
+  # Multipliers at low speed and during reliable, steady driving.
+  laser: [0.25, 4.0]
+  vins: [1.0, 2.0]
+  # Fractional correction for a chassis pivot confirmed by RF2O.
+  pivot_fraction: 0.004
 age_s: [0.15, 0.25]
 max_gap_s: 0.35
 max_speed_m_s: 2.0

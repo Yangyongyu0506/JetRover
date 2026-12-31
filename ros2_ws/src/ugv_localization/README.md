@@ -84,6 +84,20 @@ python3 -m pytest -q src/ugv_localization/test
 
 参数见 `config/adaptive.yaml`。评分为可解释的工程假设，尚未做概率标定。
 
+### 航向调节
+
+`yaw_motion` 只改变在线和离线的 `adaptive` 分支。每路以观测区间内的底盘位移除以时长估算车速，倒车同样适用。低于 0.08 m/s 时，RF2O、VINS 的常规航向增益分别为 0.01、0.08。达到 0.18 m/s 且评分满分、转速稳定时，两路均为 0.16。中间线性过渡。三方一致性、冲突抑制、静止保护和峰值限制仍然生效。
+
+比较区间前后半段的底盘角速度，同时检查辅助源与底盘的角速度差。两项取较大值，从 0.04 到 0.12 rad/s 逐渐取消增权。独立评分从 0.70 到 1 逐渐开放增权。低速时若 RF2O 和底盘同向，取两者较小的转角，最多追加 0.4% 补偿。只在激光区间应用一次，随车速、转速波动或质量下降而退出。该值来自本车顺逆整圈均少转的观测，属于工程参数。换车或更改底盘标定后需复核。将 `pivot_fraction` 设为 0 可单独关闭，删除整个 `yaw_motion` 可恢复原策略。
+
+诊断和更新记录中的 `speed_m_s`、`yaw_support`、`yaw_scale` 分别为区间车速、增权支持度和常规航向倍率。`pivot_rad_s` 是另加的有符号角速度补偿，乘以观测时长得到实际追加转角。失效时以 `reason` 和实际 `gain` 为准。
+
+复核 2026 年 12 月的十组录包时，分别使用原配置和新配置运行 `adaptive_fusion`，输出到同一目录下的 `before` 和 `after`。使用 12 月 31 日激光主参考生成 `yaw_fusion.html`。
+
+```bash
+python3 scripts/compare_yaw.py "$out" ../data/20261231-132812-fusion_drive_01-analysis/mapref.npz
+```
+
 ### 输出与复算
 
 每个包目录下的 `trajectory.csv` 包含校正后相对时间 `time_s`、接收时间 `receipt_s` 和六组轨迹，以米、展开弧度为单位。`updates.csv` 给出各次决策，`gain_x/y/yaw` 是最终实际增益。没有增益的记录不做校正。`quality` 和轨迹中的 `*_recent_q` 仅指独立评分和最近有效状态，不代表逐轴权重。`stationary_hold` 与 `suppressed` 均为零增益。`diagnostics.json` 记录输入、校正参数、异常和拒绝计数。
