@@ -27,6 +27,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'offline_map = ugv_slam.offline_map:main',
         ],
     },
 )

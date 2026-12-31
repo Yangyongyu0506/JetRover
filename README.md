@@ -70,6 +70,37 @@ Jetson 默认使用组合模式（`use_composition:=True`）。本仓库的 Nav2
 
 脚本以仓库内的 `data/` 保存本机数据。录包在 `drive_tests/`，VINS 配置快照和轨迹在 `vins/`。可在两个终端设置同一绝对路径 `UGV_DATA_DIR`。直接用 ros2 launch 或 ros2 run 时，未指定该变量的 VINS 与 OAK 工具默认写到 `~/.ros/jetrover/`。
 
+### 轻量录制与离线建图
+
+在 `~/UGV_Rover/ros2_ws` 操作。首次使用前执行 `colcon build --packages-select ugv_slam`。
+采集时仅运行里程计和一个遥控器，关闭建图及全局定位。
+
+```bash
+# 终端一，保持静止直到听到初始化语音
+./scripts/run.sh odom_source:=fused
+# 终端二
+./scripts/record.sh --map room01
+```
+
+确认录制器订阅了五个话题再行驶。首尾静止数秒，尽量重访已走过的路段。
+停车后在终端二按 Ctrl+C 并等写盘完成，再关闭终端一。轻量包保存在
+`data/map_bags/`，只含 `/tf`、`/tf_static`、`/imu/data_raw`、`/scan` 和 `/odom`。
+它保留行驶时选定的公共里程计，无法重算视觉、RF2O 或融合。调参时仍用原全量录制命令。
+
+执行录制器打印的离线命令，或在加载工作区后指定录包与新输出目录。
+
+```bash
+source install/setup.bash
+ros2 run ugv_slam offline_map ../data/map_bags/*-room01 -o ../data/maps/room01
+```
+
+离线程序读取已完成的 SQLite3 录包，也可从全量行驶包筛选同样的输入。
+默认沿用在线建图的激光和里程计配置，追加 `--imu` 可启用底盘 IMU。
+仅在临时包里把 IMU 命名为 `/imu`，预加载固定外参并排除旧的全局 TF。
+使用本机独立 ROS 域 88，可通过 `--domain` 选择空闲域。程序不打开硬件或回放速度指令。
+输出为 `map.pbstream`、`map.yaml`、`map.pgm` 和日志。省略 `-o` 时在录包旁生成以
+`-map` 或 `-imu-map` 结尾的新目录，已有目录不会被覆盖。
+
 ## VINS 启动与故障恢复
 
 三路启动和 `oak_vins.launch.py mode:=vio` 默认启用 `rover_guard`。启动时保持底盘静止并让双目看到有纹理的场景。程序检查至少 0.6 秒平稳 IMU 与连续低光流双目帧，再验证 8 帧解算结果。听到初始化提示再行驶。直接运行 `vins_node` 时需另加 `--ros-args -p rover_guard:=true -p oak_rectified:=true`。纯双目模式不启用这套检查。
