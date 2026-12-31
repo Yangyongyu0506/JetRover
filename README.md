@@ -72,7 +72,8 @@ Jetson 默认使用组合模式（`use_composition:=True`）。本仓库的 Nav2
 
 ### 轻量录制与离线建图
 
-在 `~/UGV_Rover/ros2_ws` 操作。首次使用前执行 `colcon build --packages-select ugv_slam`。
+在 `~/UGV_Rover/ros2_ws` 操作。首次部署时确认已安装 `ros-humble-cartographer-ros`，
+加载 ROS 2 Humble 环境后执行 `colcon build --packages-select ugv_slam`。
 采集时仅运行里程计和一个遥控器，关闭建图及全局定位。
 
 ```bash
@@ -85,9 +86,10 @@ Jetson 默认使用组合模式（`use_composition:=True`）。本仓库的 Nav2
 确认录制器订阅了五个话题再行驶。首尾静止数秒，尽量重访已走过的路段。
 停车后在终端二按 Ctrl+C 并等写盘完成，再关闭终端一。轻量包保存在
 `data/map_bags/`，只含 `/tf`、`/tf_static`、`/imu/data_raw`、`/scan` 和 `/odom`。
-它保留行驶时选定的公共里程计，无法重算视觉、RF2O 或融合。调参时仍用原全量录制命令。
+它保留行驶时选定的公共里程计。扫描和固定外参也可用于单独重跑 RF2O。
+若需重算 VINS 或三路融合，请去掉 `--map`，保留双目、相机 IMU 和底盘原始里程计。
 
-执行录制器打印的离线命令，或在加载工作区后指定录包与新输出目录。
+推荐直接执行录制器打印的完整离线命令。若只有一个标签为 `room01` 的录包，也可指定新输出目录。
 
 ```bash
 source install/setup.bash
@@ -98,8 +100,15 @@ ros2 run ugv_slam offline_map ../data/map_bags/*-room01 -o ../data/maps/room01
 默认沿用在线建图的激光和里程计配置，追加 `--imu` 可启用底盘 IMU。
 仅在临时包里把 IMU 命名为 `/imu`，预加载固定外参并排除旧的全局 TF。
 使用本机独立 ROS 域 88，可通过 `--domain` 选择空闲域。程序不打开硬件或回放速度指令。
-输出为 `map.pbstream`、`map.yaml`、`map.pgm` 和日志。省略 `-o` 时在录包旁生成以
-`-map` 或 `-imu-map` 结尾的新目录，已有目录不会被覆盖。
+
+每次运行同时保存两种地图及 `cartographer.log`，无需另开地图保存节点。
+
+| 文件 | 用途 |
+| --- | --- |
+| `map.pbstream` | Cartographer 优化后的建图状态，包含轨迹与子图，供后续加载。 |
+| `map.yaml`、`map.pgm` | 从同一状态导出的 5 cm 栅格地图。Nav2 地图服务器加载 YAML，按相对路径读取同目录的 PGM，迁移时一起复制。 |
+
+省略 `-o` 时在录包旁生成以 `-map` 或 `-imu-map` 结尾的新目录，已有目录不会被覆盖。
 
 ## VINS 启动与故障恢复
 
