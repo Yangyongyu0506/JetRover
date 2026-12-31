@@ -56,5 +56,7 @@ TRAJECTORY_BUILDER_2D.use_online_correlative_scan_matching = true
 
 -- Keep yaw constraints conservative during skid-steer pivots.
 POSE_GRAPH.optimization_problem.odometry_rotation_weight = 1e3
+-- Share the six Jetson CPU cores with odometry and sensor processing.
+POSE_GRAPH.optimization_problem.ceres_solver_options.num_threads = 2
 
 return options
