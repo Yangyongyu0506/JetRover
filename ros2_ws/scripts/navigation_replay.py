@@ -24,8 +24,8 @@ from ugv_slam.offline_map import messages, recorded_mounts
 class Replay:
     """Use identical measurements and an identical map-frame start for both localizers."""
 
-    def __init__(self, bag, seconds):
-        self.bag, self.seconds = bag, seconds
+    def __init__(self, bag, seconds, rate):
+        self.bag, self.seconds, self.rate = bag, seconds, rate
         self.reference = None
         self.start_pose = None
 
@@ -71,6 +71,16 @@ class Replay:
         trial.pump(.3)
         trial.initial.publish(initial)
         trial.pump(.3)
+        stamps = []
+
+        def record_corrections(msg):
+            for tf in msg.transforms:
+                if tf.header.frame_id == 'map' and tf.child_frame_id == 'odom':
+                    stamps.append(Time.from_msg(tf.header.stamp).nanoseconds)
+
+        node.create_subscription(TFMessage, '/tf', record_corrections, 100)
+        delays = []
+        missed = longest = 0
         counts = Counter()
         samples = []
         tick = start + 2_000_000_000
@@ -85,14 +95,19 @@ class Replay:
                                   and tf.child_frame_id == 'base_footprint']
                 if not msg.transforms:
                     continue
-            remaining = begin + elapsed - time.monotonic()
-            if remaining > 0.:
-                trial.pump(remaining)
+            # Scale the wall-time schedule only. Keep /clock, sensor and TF
+            # timestamps on the same original timeline, without cumulative sleeps.
+            deadline = begin + elapsed / self.rate
+            while (remaining := deadline - time.monotonic()) > 0.:
+                rclpy.spin_once(node, timeout_sec=remaining)
+            delays.append(1000 * max(0., time.monotonic() - deadline))
             clock.publish(Clock(clock=Time(nanoseconds=stamp).to_msg()))
             writers[topic].publish(msg)
             counts[topic] += 1
             rclpy.spin_once(node, timeout_sec=0.)
-            if stamp >= tick:
+            while stamp >= tick:
+                if any(p.poll() is not None for p in trial.children):
+                    raise RuntimeError('Localization process exited during playback')
                 # Compare both TF chains at the same time after processing latency.
                 at = Time(nanoseconds=tick - 1_000_000_000)
                 if trial.tf.can_transform('map', 'base_footprint', at):
@@ -100,8 +115,19 @@ class Replay:
                     p, q = tf.translation, tf.rotation
                     samples.append((at.nanoseconds * 1.e-9, p.x, p.y,
                                     2 * math.atan2(q.z, q.w)))
+                    missed = 0
+                else:
+                    missed += 1
+                    longest = max(missed, longest)
                 tick += 200_000_000
+        wall = time.monotonic() - begin
         trial.note(f'{self.bag.name} · {elapsed:.1f} s · {dict(counts)}')
+        trial.note(f'实测 {elapsed/wall:.2f}× · 耗时 {wall:.1f} s · '
+                   f'发包延迟 P95 {np.percentile(delays, 95):.1f} ms（墙钟）')
+        if len(stamps) < 2:
+            raise RuntimeError('Insufficient map -> odom updates')
+        gaps = np.diff(np.unique(stamps)) * 1.e-9
+        trial.note(f'map → odom 更新 {len(stamps)} 次 · 最大时间戳间隔 {gaps.max():.3f} s')
         if not samples or not all(counts.values()) or set(counts) != set(kinds):
             raise RuntimeError('Insufficient inputs or no map -> base_footprint TF')
         if node.count_publishers('/cmd_vel') or node.count_publishers('/cmd_vel_nav'):
@@ -114,10 +140,12 @@ class Replay:
         angular = np.degrees(np.abs(np.arctan2(np.sin(da), np.cos(da))))
         position = np.hypot(dx, dy)
         ticks = (tick - start - 2_000_000_000) // 200_000_000
-        trial.note(f'5 Hz 对齐 · {len(times)} / {ticks} 个有效 TF 样本 · 无速度发布者')
+        trial.note(f'5 Hz 对齐 · {len(times)} / {ticks} 个有效 TF 样本 · '
+                   f'最长连续缺失 {longest * .2:.1f} s · 无速度发布者')
         for label, values, unit in (('位置', position, 'm'), ('朝向', angular, '°')):
             median, p95, worst = np.percentile(values, [50, 95, 100])
             trial.note(f'{label}差异 · 中位 {median:.3f} {unit} · '
-                       f'P95 {p95:.3f} {unit} · 最大 {worst:.3f} {unit}')
+                       f'P95 {p95:.3f} {unit} · 最大 {worst:.3f} {unit}'
+                       f'（录包第 {times[values.argmax()] - start * 1.e-9:.1f} 秒）')
         if times[-1] < start*1.e-9 + elapsed - 2.:
             raise RuntimeError('Localization TF stopped before playback ended')

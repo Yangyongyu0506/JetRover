@@ -437,7 +437,10 @@ def main():
                         action='append')
     parser.add_argument('--bag', type=Path, help='Replay the home mapping bag')
     parser.add_argument('--seconds', type=int, default=90, help='Replay seconds, 0 for full bag')
+    parser.add_argument('--rate', type=float, default=1., help='Bag playback speed multiplier')
     args = parser.parse_args()
+    if not math.isfinite(args.rate) or args.rate <= 0. or (args.rate != 1. and not args.bag):
+        parser.error('--rate requires --bag and a finite, positive multiplier')
     replay = None
     heading = 'Nav2 双定位软件闭环验收'
     description = (f'使用 home 栅格模拟顺时针雷达与差速运动，起点为 {START}，坐标单位为 m、m、rad。'
@@ -447,12 +450,12 @@ def main():
         if args.mode or args.backend or args.seconds < 0:
             parser.error('--bag runs both localizers and requires nonnegative --seconds')
         from navigation_replay import Replay
-        replay = Replay(args.bag, args.seconds)
+        replay = Replay(args.bag, args.seconds, args.rate)
         args.mode, args.backend = ['replay'], ['cartographer', 'amcl']
-        heading = 'Nav2 建图录包定位对照'
-        description = ('两套定位使用相同的冻结轨迹起点和传感器录包。按原始时间回放，'
+        heading = f'Nav2 建图录包定位对照 · {args.rate:g}×'
+        description = ('两套定位使用相同的冻结轨迹起点和传感器录包。保留原始时间戳，'
                        '只输入雷达、里程计、车体 TF 和时钟，不回放控制指令或全局定位。'
-                       '通过表示数据和定位 TF 可用并且进程正常关停。差异以同一录包生成的'
+                       '通过表示数据和定位 TF 可用并且进程正常关停。倍速结果仅用于筛查。差异以同一录包生成的'
                        '冻结建图轨迹为参考，不能当作独立真值或实车精度。')
     now = datetime.now()
     run = ROOT / 'data' / now.strftime('navigation-%Y%m%d-%H%M%S-%f')
