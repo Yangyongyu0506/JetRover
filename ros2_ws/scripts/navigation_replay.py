@@ -80,7 +80,8 @@ class Replay:
 
         node.create_subscription(TFMessage, '/tf', record_corrections, 100)
         delays = []
-        missed = longest = 0
+        missed = longest = recovered = 0
+        pending, missing = [], []
         counts = Counter()
         samples = []
         tick = start + 2_000_000_000
@@ -110,6 +111,15 @@ class Replay:
                     raise RuntimeError('Localization process exited during playback')
                 # Compare both TF chains at the same time after processing latency.
                 at = Time(nanoseconds=tick - 1_000_000_000)
+                # Retry absent samples for up to four more bag seconds. Keep
+                # the original availability statistics and pose metrics intact.
+                retry = []
+                for past in pending:
+                    if trial.tf.can_transform('map', 'base_footprint', past):
+                        recovered += 1
+                    elif at.nanoseconds - past.nanoseconds < 4_000_000_000:
+                        retry.append(past)
+                pending = retry
                 if trial.tf.can_transform('map', 'base_footprint', at):
                     tf = trial.tf.lookup_transform('map', 'base_footprint', at).transform
                     p, q = tf.translation, tf.rotation
@@ -117,6 +127,12 @@ class Replay:
                                     2 * math.atan2(q.z, q.w)))
                     missed = 0
                 else:
+                    pending.append(at)
+                    if not missed:
+                        frames = [f'{a} → {b}' for a, b in (
+                            ('map', 'odom'), ('odom', 'base_footprint'))
+                            if not trial.tf.can_transform(a, b, at)]
+                        missing.append(((at.nanoseconds - start) * 1.e-9, ', '.join(frames)))
                     missed += 1
                     longest = max(missed, longest)
                 tick += 200_000_000
@@ -140,8 +156,13 @@ class Replay:
         angular = np.degrees(np.abs(np.arctan2(np.sin(da), np.cos(da))))
         position = np.hypot(dx, dy)
         ticks = (tick - start - 2_000_000_000) // 200_000_000
-        trial.note(f'5 Hz 对齐 · {len(times)} / {ticks} 个有效 TF 样本 · '
+        trial.note(f'5 Hz 对齐（滞后 1 s 查询）· {len(times)} / {ticks} 个有效 TF 样本 · '
                    f'最长连续缺失 {longest * .2:.1f} s · 无速度发布者')
+        if missing:
+            starts = '、'.join(f'{t:.1f} s ({frames})' for t, frames in missing[:5])
+            trial.note(f'共 {len(missing)} 段查询缺失，起点（最多列出 5 段）· {starts}')
+            trial.note(f'在后续最多 4 s 内复查 · {recovered} 个恢复，'
+                       f'{ticks - len(times) - recovered} 个到复查截止仍缺失')
         for label, values, unit in (('位置', position, 'm'), ('朝向', angular, '°')):
             median, p95, worst = np.percentile(values, [50, 95, 100])
             trial.note(f'{label}差异 · 中位 {median:.3f} {unit} · '
@@ -149,3 +170,5 @@ class Replay:
                        f'（录包第 {times[values.argmax()] - start * 1.e-9:.1f} 秒）')
         if times[-1] < start*1.e-9 + elapsed - 2.:
             raise RuntimeError('Localization TF stopped before playback ended')
+        if ticks > len(times) + recovered:
+            raise RuntimeError('Some localization TF samples were still missing after rechecking')

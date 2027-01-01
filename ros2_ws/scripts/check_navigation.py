@@ -72,7 +72,7 @@ def executable(package, name):
 
 
 @contextmanager
-def process(args, log):
+def process(args, log, shutdown_timeout=15):
     """Stop only this test's own subprocesses, also when an assertion fails."""
     child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
                              stderr=subprocess.STDOUT, start_new_session=True)
@@ -84,7 +84,7 @@ def process(args, log):
             # Signalling the whole group here would interrupt their cleanup twice.
             child.send_signal(signal.SIGINT)
         try:
-            child.wait(timeout=15)
+            child.wait(timeout=shutdown_timeout)
         except subprocess.TimeoutExpired:
             os.killpg(child.pid, signal.SIGKILL)
             child.wait()
@@ -406,7 +406,13 @@ def exercise(backend, mode, domain, log, note, replay):
             rclpy.spin_once(node, timeout_sec=.05)
         require(node.get_node_names() == [node.get_name()], f'ROS domain {domain} is not empty')
         launch = ['ros2', 'launch', 'ugv_nav', f'nav2_{backend}.launch.py']
+        shutdown_timeout = 15
         if replay:
+            # At high rates Cartographer can still be optimizing constraints
+            # when the bag ends. Allow only this offline launch to drain them.
+            if backend == 'cartographer':
+                launch.append('sigterm_timeout:=600')
+                shutdown_timeout = 615
             commands = [launch + ['mode:=localization', 'use_sim_time:=true']]
         else:
             urdf = Path(get_package_share_directory('ugv_bringup')) / 'urdf/ugv_rover.urdf'
@@ -417,12 +423,17 @@ def exercise(backend, mode, domain, log, note, replay):
             commands = [[executable('robot_state_publisher', 'robot_state_publisher'), str(urdf)],
                         [executable('ugv_bringup', 'odom_interface')], launch]
         with ExitStack() as stack:
-            children = [stack.enter_context(process(cmd, log)) for cmd in commands]
+            children = [stack.enter_context(process(cmd, log, shutdown_timeout))
+                        for cmd in commands]
             trial = Trial(node, backend, children, note, simulate=not replay)
             if replay:
                 replay.run(trial)
+                stopping = time.monotonic()
+                print('  回放结束，等待定位进程退出', flush=True)
             else:
                 trial.run(only, compose)
+        if replay:
+            note(f'定位进程关停耗时 {time.monotonic() - stopping:.1f} s')
         require(all(p.returncode == 0 for p in children), [p.returncode for p in children])
     finally:
         node.destroy_node()
@@ -447,15 +458,16 @@ def main():
                    '真实定位节点提供全局 TF，Nav2 从 /goal_pose 生成规划与速度，虚拟底盘积分后经 '
                    'odom_interface 反馈。')
     if args.bag:
-        if args.mode or args.backend or args.seconds < 0:
-            parser.error('--bag runs both localizers and requires nonnegative --seconds')
+        if args.mode or args.seconds < 0 or args.backend not in (None, ['cartographer']):
+            parser.error('--bag requires nonnegative --seconds and the Cartographer reference. '
+                         'Omit --mode and use --backend cartographer or both by default.')
         from navigation_replay import Replay
         replay = Replay(args.bag, args.seconds, args.rate)
-        args.mode, args.backend = ['replay'], ['cartographer', 'amcl']
+        args.mode, args.backend = ['replay'], args.backend or ['cartographer', 'amcl']
         heading = f'Nav2 建图录包定位对照 · {args.rate:g}×'
-        description = ('两套定位使用相同的冻结轨迹起点和传感器录包。保留原始时间戳，'
+        description = ('使用冻结轨迹起点和建图录包。保留原始时间戳，'
                        '只输入雷达、里程计、车体 TF 和时钟，不回放控制指令或全局定位。'
-                       '通过表示数据和定位 TF 可用并且进程正常关停。倍速结果仅用于筛查。差异以同一录包生成的'
+                       '通过表示定位 TF 最迟在复查时可用，进程正常关停。倍速结果仅用于筛查。差异以同一录包生成的'
                        '冻结建图轨迹为参考，不能当作独立真值或实车精度。')
     now = datetime.now()
     run = ROOT / 'data' / now.strftime('navigation-%Y%m%d-%H%M%S-%f')
@@ -482,7 +494,7 @@ def main():
                     exercise(backend, mode, 90 + len(results), stream, note, replay)
                     stream.flush()
                     issues = [line for line in log.read_text(errors='replace').splitlines()
-                              if 'process has died' in line or 'escalating to SIG' in line]
+                              if 'process has died' in line or 'escalating to' in line]
                     require(not issues, [line.split(', cmd ')[0] for line in issues[:3]])
                     passed = True
                     note('所有进程正常退出')
