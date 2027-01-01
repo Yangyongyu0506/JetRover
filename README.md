@@ -148,6 +148,13 @@ NavFn A* 配合 RPP，前进最高 0.30 m/s，转速上限 1.0 rad/s，到达容
 两个入口都由地图服务器发布 `map.yaml` 与相邻的 `map.pgm`。Cartographer 还需同地点、同坐标的
 `map.pbstream`，仅加载冻结状态。修改 PGM 不会同步修改位姿图。私有地图单独部署，不随 Git 克隆。
 
+#### 不接硬件的导航检查
+
+在 Jetson 上进入 `ros2_ws`、加载 `install/setup.bash` 后运行 `python3 scripts/check_navigation.py`。
+它使用独立的本机 ROS 域、当前 `home` 地图和模拟雷达、底盘，分别验证组合、独立进程和仅定位模式。
+检查默认地图上的固定测试点，地图大幅修改后应复核这些点。可指定 `--backend amcl --mode composition`。
+HTML 报告输出至 `../data/navigation-*/report.html`。
+
 ### 在本地电脑逐格修图
 
 仅电脑使用 [PGM_EDITOR](https://github.com/AIbya123/PGM_EDITOR)。

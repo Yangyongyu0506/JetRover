@@ -50,7 +50,8 @@ def generate_launch_description():
                 "do_servo_calib": False,
                 "sample_period_ms": LaunchConfiguration("sample_period_ms"),
                 "use_yaw_pi": LaunchConfiguration("use_yaw_pi"),
-                "yaw_deadband": ParameterValue(LaunchConfiguration("yaw_deadband"), value_type=float),
+                "yaw_deadband": ParameterValue(
+                    LaunchConfiguration("yaw_deadband"), value_type=float),
             }
         ],
     )
