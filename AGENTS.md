@@ -46,7 +46,7 @@ Use the installed `ugv_nav` share only for standalone deployments without source
 Nav2 reads the YAML and its adjacent PGM. Cartographer uses the matching state.
 Keep these private files and editor backups out of Git. Stage new exports separately,
 verify them, and stop navigation before replacing a map. Editing pixels does not
-update the pose graph.
+update the pose graph. Keep `tools/PGM_EDITOR/` ignored and desktop-only.
 
 ## Build and test on the Jetson
 

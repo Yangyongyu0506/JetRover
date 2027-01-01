@@ -28,3 +28,6 @@ AGENTS.md
 !/AGENTS.md
 # Local ROS bags, estimator output and archived workspaces
 /data/
+
+# Desktop-only upstream PGM editor
+/tools/PGM_EDITOR/

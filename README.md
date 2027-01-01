@@ -1,6 +1,6 @@
 # JetRover — UGV 上位机 ROS 2 工作区
 
-Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定六个 ROS 相关子模块和一个离线地图编辑器的提交。
+Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定六个 Git 子模块的提交。
 
 ## 克隆与构建
 
@@ -132,25 +132,35 @@ ros2 launch ugv_nav navigation.launch.py map_name:=home
 地图加载通过后，在 RViz 设置初始位姿，先核对扫描与障碍边界再发目标。
 车体足迹和控制器参数需单独验收，可用 `params_file:=/绝对路径/导航参数.yaml` 指定。
 
-### 逐格修图
+### 在本地电脑逐格修图
 
-复用 [PGM_EDITOR](https://github.com/AIbya123/PGM_EDITOR) 子模块。先停止导航。
-在本地电脑运行以下命令，通过 SSH 隧道编辑 Jetson 的地图。
+仅电脑使用 [PGM_EDITOR](https://github.com/AIbya123/PGM_EDITOR)。
+仓库忽略 `tools/PGM_EDITOR/`，Jetson 和导航包无需安装它。在本地仓库根目录执行。
 
 ```bash
-ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 waveshare \
-  'cd /home/nvidia/UGV_Rover && python3 tools/PGM_EDITOR/serve.py --host 127.0.0.1 --dir ros2_ws/src/ugv_nav/map/home'
+# 仅新电脑需要下载编辑器
+git clone https://github.com/AIbya123/PGM_EDITOR.git tools/PGM_EDITOR
+git -C tools/PGM_EDITOR checkout --detach 71132860d92b893769b225baf67f01c200af588f
+
+# 选择已有本地地图
+python3 tools/PGM_EDITOR/serve.py --host 127.0.0.1 --dir ros2_ws/src/ugv_nav/map/home
 ```
 
 打开 [本机编辑页面](http://127.0.0.1:8765/?open=map.pgm)。滚轮放大，按 B 选择画笔，
 把默认 12 px 改为 **1 px**。按 1、2、3 选择障碍、空闲、未知，L 补直线，Ctrl+Z 撤销。
-本图一格 5 cm。现场不确定处先标未知。保留原点、分辨率和阈值。Ctrl+S 在服务端保存
-PGM 和 YAML，历史文件在地图目录的 `.mapedit_backup/`。保存后确认重新打开无误，
-在终端按 Ctrl+C 结束服务，重启导航加载更改。改图不会更新 Cartographer 的子图或轨迹。
+本图一格 5 cm。现场不确定处先标未知。保持原点、分辨率和阈值。Ctrl+S 在本地保存
+PGM 和 YAML，备份在地图目录的 `.mapedit_backup/`。重新打开核对后，按 Ctrl+C 结束服务。
 
-仅编辑本地副本时，在仓库根目录执行
-`python3 tools/PGM_EDITOR/serve.py --dir ros2_ws/src/ugv_nav/map/home`，再访问同一页面。
-本地与车载地图各自独立。
+本地与车载地图各自独立。确认目标仍是对应版本、停止导航后，可单独同步两份地图数据。
+以下命令在本地仓库根目录执行，接收端会备份被替换的文件。仅改像素时保留原 `map.pbstream`。
+
+```bash
+mapdir=ros2_ws/src/ugv_nav/map/home
+rsync -rt --checksum --delay-updates --backup --backup-dir=".mapedit_backup/$(date +%Y%m%d-%H%M%S)" \
+  "$mapdir/map.pgm" "$mapdir/map.yaml" "waveshare:/home/nvidia/UGV_Rover/$mapdir/"
+```
+
+重启导航即可加载新图。改图不会更新 Cartographer 的子图或轨迹。
 
 ### 用优化轨迹与原始扫描重绘
 
