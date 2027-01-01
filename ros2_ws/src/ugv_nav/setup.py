@@ -37,6 +37,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'cartographer_initial_pose = ugv_nav.cartographer_initial_pose:main',
         ],
     },
 )

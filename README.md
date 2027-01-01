@@ -110,27 +110,43 @@ ros2 run ugv_slam offline_map ../data/map_bags/*-room01 -o ../data/maps/room01
 
 省略 `-o` 时在录包旁生成以 `-map` 或 `-imu-map` 结尾的新目录，已有目录不会被覆盖。
 
-### 从 ugv_nav 读取导航地图
+### 在已有地图上导航
 
-在 Jetson 的 `~/UGV_Rover/ros2_ws` 执行。已有 Nav2 源码安装时，只需补建两个包。
-新机器请先按上文构建 Nav2 和安装 Cartographer。
+在 Jetson 的 `~/UGV_Rover/ros2_ws` 分终端执行。首次部署先按上文构建里程计与 Nav2，
+安装 Cartographer。导航只使用公共的 `/scan`、`/odom` 和 TF，不启动底盘、建图、里程计或可视化。
 
 ```bash
+# 终端 1，单独启动里程计和传感器
+./scripts/run.sh
+# 终端 2，以下两个入口只选一个
 source install/setup.bash
-colcon build --packages-select ugv_nav ugv_slam
-source install/setup.bash
-# 保持底盘静止。已有 /scan、/odom 和车体 TF 时，先单独验证 AMCL
-ros2 launch ugv_nav navigation.launch.py mode:=localization
-# 关闭上一个启动进程后，运行完整导航栈
-ros2 launch ugv_nav navigation.launch.py map_name:=home
+ros2 launch ugv_nav nav2_amcl.launch.py
+# 或
+ros2 launch ugv_nav nav2_cartographer.launch.py
 ```
 
-默认地图为 `src/ugv_nav/map/home/`。每个地点一个目录，存放 `map.yaml`、`map.pgm`
-和对应的 `map.pbstream`。这些私有数据单独部署，不随 Git 克隆。启动时优先读源码目录，
-独立安装且没有源码时读 `share/ugv_nav/map/`。地图缺失会报错。AMCL 使用栅格地图，
-独占 `map → odom`，请关闭其他建图、定位节点。启动入口不重复打开硬件或里程计。
-地图加载通过后，在 RViz 设置初始位姿，先核对扫描与障碍边界再发目标。
-车体足迹和控制器参数需单独验收，可用 `params_file:=/绝对路径/导航参数.yaml` 指定。
+另开 Foxglove，在 3D 面板选择固定坐标系 `map`，显示 `/map`、`/scan`、`/plan` 和 TF。
+地图订阅使用 transient local。保持停车，关闭在线建图和其他速度发布者。
+
+1. 选择 **Pose Estimate**，向 `/initialpose` 发 `geometry_msgs/msg/PoseWithCovarianceStamped`，
+   在地图上指定车体中心和朝向。AMCL 使用协方差，Cartographer 使用二维位姿初始化相对冻结地图的新轨迹。
+2. 核对激光与墙面重合、`map → odom → base_footprint` 连通，等待
+   `ros2 service call /lifecycle_manager_navigation/is_active std_srvs/srv/Trigger {}` 返回 `success: true`。
+3. 选择 **Pose**，向 `/goal_pose` 发 `geometry_msgs/msg/PoseStamped`。两条输入的 `header.frame_id` 均为 `map`。
+   `bt_navigator` 直接触发 `/navigate_to_pose`，从 `/navigate_to_pose/_action/status` 查看结果。
+   控制和恢复指令经 `/cmd_vel_nav` 平滑后输出 `/cmd_vel`（Twist）。
+4. 重新定位前先结束当前导航并停车。切换实验先停止原导航入口，再重新发布初始位姿。
+   仅验证定位时加 `mode:=localization`，此模式没有目标导航动作。
+
+两个入口默认 `map_name:=home`、`use_composition:=True`。可传 `use_composition:=False` 以独立进程运行，
+回放时传 `use_sim_time:=true`。默认参数见 [nav2.yaml](ros2_ws/src/ugv_nav/config/nav2.yaml)，
+可用 `params_file:=/绝对路径/参数.yaml` 覆盖。车体半径 0.19 m，膨胀半径 0.40 m，代价系数 5.0。
+NavFn A* 配合 RPP，前进最高 0.30 m/s，转速上限 1.0 rad/s，到达容差 0.10 m 和 0.15 rad。
+默认恢复动作包括旋转和倒车，实车操作前留出空间。`run.sh` 默认关闭底盘角速度死区，旧设置用 `yaw_deadband:=0.2`。
+
+地图优先从 `src/ugv_nav/map/<名称>/` 读取，无源码的独立部署读取 `share/ugv_nav/map/`。
+两个入口都由地图服务器发布 `map.yaml` 与相邻的 `map.pgm`。Cartographer 还需同地点、同坐标的
+`map.pbstream`，仅加载冻结状态。修改 PGM 不会同步修改位姿图。私有地图单独部署，不随 Git 克隆。
 
 ### 在本地电脑逐格修图
 

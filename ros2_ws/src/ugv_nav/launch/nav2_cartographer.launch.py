@@ -1,0 +1,44 @@
+"""Navigate with a frozen Cartographer pose graph and its matching Nav2 grid."""
+
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch.actions import Shutdown
+from launch_ros.actions import Node
+from ugv_nav.maps import map_state
+from ugv_nav.stack import rover_navigation
+
+
+def cartographer(metadata, args):
+    """Serve the PGM once and localize against the frozen state on /initialpose."""
+    state = map_state(metadata)
+    directory = str(Path(get_package_share_directory('ugv_nav')) / 'config')
+    basename = 'cartographer_localization.lua'
+    clock = {'use_sim_time': args['use_sim_time'].lower() == 'true'}
+    return [
+        Node(package='nav2_map_server', executable='map_server', name='map_server',
+             output='screen', parameters=[args['params_file'], clock,
+                                          {'yaml_filename': str(metadata)}]),
+        Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
+             name='lifecycle_manager_localization', output='screen', parameters=[clock, {
+                 'autostart': args['autostart'].lower() == 'true',
+                 'node_names': ['map_server'],
+             }]),
+        Node(package='cartographer_ros', executable='cartographer_node',
+             name='cartographer_node', output='screen', parameters=[clock],
+             arguments=['-configuration_directory', directory,
+                        '-configuration_basename', basename,
+                        '-load_state_filename', str(state), '-load_frozen_state', 'true',
+                        '-start_trajectory_with_default_topics', 'false'],
+             on_exit=Shutdown(reason='Cartographer localization stopped')),
+        Node(package='ugv_nav', executable='cartographer_initial_pose',
+             output='screen', parameters=[clock, {
+                 'configuration_directory': directory,
+                 'configuration_basename': basename,
+             }]),
+    ]
+
+
+def generate_launch_description():
+    """Start pure localization without running SLAM or a second grid publisher."""
+    return rover_navigation(cartographer)

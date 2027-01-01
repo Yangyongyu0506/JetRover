@@ -32,3 +32,11 @@ def map_yaml(share, name):
     if not isinstance(data, dict) or data.get('image') not in ('map.pgm', './map.pgm'):
         raise ValueError(f'{metadata} must reference the adjacent map.pgm')
     return metadata
+
+
+def map_state(metadata):
+    """Require a matching Cartographer state only for pure localization."""
+    state = metadata.with_name('map.pbstream')
+    if not state.is_file() or not state.stat().st_size:
+        raise FileNotFoundError(f'Missing or empty Cartographer state: {state}')
+    return state

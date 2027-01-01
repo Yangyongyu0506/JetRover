@@ -51,12 +51,18 @@ ros2 launch ugv_bringup bringup.launch.py
 ```bash
 ros2 launch ugv_slam ugv_cartographer.launch.py
 ```
-### 3. nav2导航
-地图位于 `ros2_ws/src/ugv_nav/map/home/`。两种模式任选其一，使用已有的里程计、雷达与 TF。AMCL 独占 `map → odom`，先关闭在线建图。
+### 3. Nav2 导航
+
+在 `~/UGV_Rover/ros2_ws` 分终端启动。先关闭建图，Foxglove 另启。不要同时运行两套定位。
 
 ```bash
-# 仅地图服务器和 AMCL
-ros2 launch ugv_nav navigation.launch.py mode:=localization
-# 完整导航栈，默认 map_name:=home
-ros2 launch ugv_nav navigation.launch.py
+# 终端 1
+./scripts/run.sh
+# 终端 2，下面两条 launch 二选一
+source install/setup.bash
+ros2 launch ugv_nav nav2_amcl.launch.py
+ros2 launch ugv_nav nav2_cartographer.launch.py
 ```
+
+默认使用 `src/ugv_nav/map/home/`。停车后在 Foxglove 的 `map` 坐标系发布 `/initialpose`（PoseWithCovarianceStamped）。
+确认激光与地图对齐、导航已激活，再发布 `/goal_pose`（PoseStamped）。[详细步骤](README.md#在已有地图上导航)。

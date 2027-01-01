@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from ugv_nav.maps import map_root, map_yaml
+from ugv_nav.maps import map_root, map_state, map_yaml
 
 
 class MapPathsTest(unittest.TestCase):
@@ -53,3 +53,15 @@ class MapPathsTest(unittest.TestCase):
             map_yaml(self.share, 'home')
         (self.home / 'map.yaml').write_text('image: ./map.pgm\n')
         self.assertEqual(map_yaml(self.share, 'home'), self.home / 'map.yaml')
+
+    def test_frozen_state(self):
+        """Require the adjacent, nonempty state only for Cartographer."""
+        metadata = map_yaml(self.share, 'home')
+        state = self.home / 'map.pbstream'
+        with self.assertRaises(FileNotFoundError):
+            map_state(metadata)
+        state.touch()
+        with self.assertRaises(FileNotFoundError):
+            map_state(metadata)
+        state.write_bytes(b'state')
+        self.assertEqual(map_state(metadata), state)
