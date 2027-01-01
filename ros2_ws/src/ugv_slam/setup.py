@@ -28,6 +28,7 @@ setup(
     entry_points={
         'console_scripts': [
             'offline_map = ugv_slam.offline_map:main',
+            'rebuild_grid = ugv_slam.rebuild_grid:main',
         ],
     },
 )

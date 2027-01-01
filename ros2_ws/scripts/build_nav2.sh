@@ -8,7 +8,7 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --check ) ]]; then
     echo "Usage: $0 [--check]" >&2
     exit 2
 fi
-for manifest in src/navigation2/navigation2/package.xml src/slam_toolbox/package.xml; do
+for manifest in src/navigation2/navigation2/package.xml src/slam_toolbox/package.xml src/ugv_nav/package.xml; do
     if [[ ! -f "$manifest" ]]; then
         echo "Missing $manifest. Run git submodule update --init --recursive." >&2
         exit 1
@@ -16,9 +16,9 @@ for manifest in src/navigation2/navigation2/package.xml src/slam_toolbox/package
 done
 
 # Keep the simulation test suite (Gazebo, TurtleBot) off the robot.
-selection=(--base-paths src/navigation2 src/slam_toolbox --packages-skip nav2_system_tests)
+selection=(--base-paths src/navigation2 src/slam_toolbox src/ugv_nav --packages-skip nav2_system_tests)
 packages=$(colcon list "${selection[@]}" --names-only)
-for required in navigation2 nav2_bringup slam_toolbox; do
+for required in navigation2 nav2_bringup slam_toolbox ugv_nav; do
     if ! grep -Fxq "$required" <<< "$packages"; then
         echo "colcon did not discover $required. Check submodules and COLCON_IGNORE." >&2
         exit 1

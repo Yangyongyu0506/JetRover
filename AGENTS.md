@@ -37,6 +37,17 @@ If authentication, network access, conflicts or local edits block synchronizatio
 - `ugv_odom` launches wheel, RF2O and VINS odometry. `ugv_localization` evaluates fusion offline. `ugv_slam` wraps Cartographer.
 - Keep generated `build/`, `install/` and `log/` directories out of version control.
 
+## Navigation maps
+
+Start Nav2 through `ros2 launch ugv_nav navigation.launch.py map_name:=home`.
+Keep each site's `map.yaml`, `map.pgm` and Cartographer `map.pbstream` together in
+`ros2_ws/src/ugv_nav/map/<name>/`. Always resolve live maps from this directory.
+Use the installed `ugv_nav` share only for standalone deployments without source.
+Nav2 reads the YAML and its adjacent PGM. Cartographer uses the matching state.
+Keep these private files and editor backups out of Git. Stage new exports separately,
+verify them, and stop navigation before replacing a map. Editing pixels does not
+update the pose graph.
+
 ## Build and test on the Jetson
 
 Run from the repository root. The local development host lacks ROS 2 and colcon.

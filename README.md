@@ -1,6 +1,6 @@
 # JetRover — UGV 上位机 ROS 2 工作区
 
-Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定六个 Git 子模块的提交。
+Jetson Orin Nano Super，Ubuntu 22.04，ROS 2 Humble。当前 UGV Rover 使用 ESP32 底盘、LD06 和车体前方固定安装的 OAK-D Lite。底盘通过 230400 baud UART 交换逐行 JSON。主仓库固定六个 ROS 相关子模块和一个离线地图编辑器的提交。
 
 ## 克隆与构建
 
@@ -42,7 +42,7 @@ Jetson 从子模块构建 Nav2 和 SLAM Toolbox。Humble 的 `ros-humble-slam-to
 ```bash
 # 从仓库根目录执行。首次部署可用已初始化的 rosdep 补齐外部依赖
 source /opt/ros/humble/setup.bash
-rosdep install --from-paths $(colcon list --base-paths ros2_ws/src/{navigation2,slam_toolbox} --packages-skip nav2_system_tests --paths-only) --ignore-src --rosdistro humble
+rosdep install --from-paths $(colcon list --base-paths ros2_ws/src/{navigation2,slam_toolbox,ugv_nav} --packages-skip nav2_system_tests --paths-only) --ignore-src --rosdistro humble
 ./ros2_ws/scripts/build_nav2.sh
 source ros2_ws/install/setup.bash
 ./ros2_ws/scripts/build_nav2.sh --check
@@ -109,6 +109,70 @@ ros2 run ugv_slam offline_map ../data/map_bags/*-room01 -o ../data/maps/room01
 | `map.yaml`、`map.pgm` | 从同一状态导出的 5 cm 栅格地图。Nav2 地图服务器加载 YAML，按相对路径读取同目录的 PGM，迁移时一起复制。 |
 
 省略 `-o` 时在录包旁生成以 `-map` 或 `-imu-map` 结尾的新目录，已有目录不会被覆盖。
+
+### 从 ugv_nav 读取导航地图
+
+在 Jetson 的 `~/UGV_Rover/ros2_ws` 执行。已有 Nav2 源码安装时，只需补建两个包。
+新机器请先按上文构建 Nav2 和安装 Cartographer。
+
+```bash
+source install/setup.bash
+colcon build --packages-select ugv_nav ugv_slam
+source install/setup.bash
+# 保持底盘静止。已有 /scan、/odom 和车体 TF 时，先单独验证 AMCL
+ros2 launch ugv_nav navigation.launch.py mode:=localization
+# 关闭上一个启动进程后，运行完整导航栈
+ros2 launch ugv_nav navigation.launch.py map_name:=home
+```
+
+默认地图为 `src/ugv_nav/map/home/`。每个地点一个目录，存放 `map.yaml`、`map.pgm`
+和对应的 `map.pbstream`。这些私有数据单独部署，不随 Git 克隆。启动时优先读源码目录，
+独立安装且没有源码时读 `share/ugv_nav/map/`。地图缺失会报错。AMCL 使用栅格地图，
+独占 `map → odom`，请关闭其他建图、定位节点。启动入口不重复打开硬件或里程计。
+地图加载通过后，在 RViz 设置初始位姿，先核对扫描与障碍边界再发目标。
+车体足迹和控制器参数需单独验收，可用 `params_file:=/绝对路径/导航参数.yaml` 指定。
+
+### 逐格修图
+
+复用 [PGM_EDITOR](https://github.com/AIbya123/PGM_EDITOR) 子模块。先停止导航。
+在本地电脑运行以下命令，通过 SSH 隧道编辑 Jetson 的地图。
+
+```bash
+ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 waveshare \
+  'cd /home/nvidia/UGV_Rover && python3 tools/PGM_EDITOR/serve.py --host 127.0.0.1 --dir ros2_ws/src/ugv_nav/map/home'
+```
+
+打开 [本机编辑页面](http://127.0.0.1:8765/?open=map.pgm)。滚轮放大，按 B 选择画笔，
+把默认 12 px 改为 **1 px**。按 1、2、3 选择障碍、空闲、未知，L 补直线，Ctrl+Z 撤销。
+本图一格 5 cm。现场不确定处先标未知。保留原点、分辨率和阈值。Ctrl+S 在服务端保存
+PGM 和 YAML，历史文件在地图目录的 `.mapedit_backup/`。保存后确认重新打开无误，
+在终端按 Ctrl+C 结束服务，重启导航加载更改。改图不会更新 Cartographer 的子图或轨迹。
+
+仅编辑本地副本时，在仓库根目录执行
+`python3 tools/PGM_EDITOR/serve.py --dir ros2_ws/src/ugv_nav/map/home`，再访问同一页面。
+本地与车载地图各自独立。
+
+### 用优化轨迹与原始扫描重绘
+
+在 Jetson 的 `~/UGV_Rover/ros2_ws` 执行。使用同一次采集的单轨迹状态和原始轻量包。
+
+```bash
+source install/setup.bash
+ros2 run ugv_slam rebuild_grid ../data/map_bags/20270101-175548-home \
+  --state src/ugv_nav/map/home/map.pbstream \
+  --min-range 0.15 --max-range 5 --resolution 0.05 \
+  -o ../data/maps/home-review
+```
+
+`rebuild_grid` 调用 Cartographer 的 [Assets Writer](https://google-cartographer-ros.readthedocs.io/en/latest/assets_writer.html)，
+按已优化的轨迹和包内安装外参重新投射激光，独立累计命中与空闲证据。
+`offline_map --imu` 生成的状态重绘时也须加 `--imu`，保持跟踪坐标系一致。
+减小最大量程可以减少远处掠射的影响，也会减少远处覆盖。重绘不会改变轨迹，
+要调整回环或里程计约束时再运行 `offline_map`。
+
+输出目录必须是新目录。检查 `map.pgm`、`map.yaml` 和 `assets_writer.log`。
+重绘可能改变原点和尺寸，不能只换图片。建议审核后将两份新文件和原有匹配的
+`map.pbstream` 放入新的 `src/ugv_nav/map/<名称>/`，通过 `map_name` 选用，保留原图和手工修改。
 
 ## VINS 启动与故障恢复
 

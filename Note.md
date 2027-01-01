@@ -52,7 +52,11 @@ ros2 launch ugv_bringup bringup.launch.py
 ros2 launch ugv_slam ugv_cartographer.launch.py
 ```
 ### 3. nav2导航
-启动AMCL定位（获得map->odom）
+地图位于 `ros2_ws/src/ugv_nav/map/home/`。两种模式任选其一，使用已有的里程计、雷达与 TF。AMCL 独占 `map → odom`，先关闭在线建图。
+
 ```bash
-ros2 launch nav2_bringup localization_launch.py map:=<path/to/your/map.yaml>
+# 仅地图服务器和 AMCL
+ros2 launch ugv_nav navigation.launch.py mode:=localization
+# 完整导航栈，默认 map_name:=home
+ros2 launch ugv_nav navigation.launch.py
 ```

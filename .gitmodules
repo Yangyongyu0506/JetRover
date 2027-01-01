@@ -20,3 +20,6 @@
 [submodule "ros2_ws/src/slam_toolbox"]
 	path = ros2_ws/src/slam_toolbox
 	url = https://github.com/SteveMacenski/slam_toolbox.git
+[submodule "tools/PGM_EDITOR"]
+	path = tools/PGM_EDITOR
+	url = https://github.com/AIbya123/PGM_EDITOR.git

@@ -1,0 +1,3 @@
+# Site maps, alternative exports and PGM_EDITOR backups are machine-local.
+*
+!.gitignore
