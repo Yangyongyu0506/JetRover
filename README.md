@@ -157,6 +157,11 @@ Nav2 首次进入位置容差后锁定位置判据，再检查朝向。以导航
 检查默认地图上的固定测试点，地图大幅修改后应复核这些点。可指定 `--backend amcl --mode composition`。
 HTML 报告输出至 `../data/navigation-*/report.html`。
 
+另可用 `python3 scripts/check_navigation.py --bag ../data/map_bags/<home建图录包>` 对照两套定位。
+此离线工具复用 `ugv_slam` 的录包读取函数，不启动建图。默认按原速回放前 90 秒，
+`--seconds 0` 回放整包。只回放指定传感器和车体变换，使用冻结轨迹的首个位姿初始化。
+轨迹差异用于检查数据和坐标系的一致性，不能作为独立真值。
+
 ### 在本地电脑逐格修图
 
 仅电脑使用 [PGM_EDITOR](https://github.com/AIbya123/PGM_EDITOR)。

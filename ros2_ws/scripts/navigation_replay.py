@@ -1,0 +1,123 @@
+"""Replay only recorded navigation inputs and compare TF to the frozen mapping trajectory."""
+
+from collections import Counter
+import math
+import time
+
+from cartographer_ros_msgs.msg import TrajectoryStates
+from cartographer_ros_msgs.srv import GetTrajectoryStates, TrajectoryQuery
+from geometry_msgs.msg import PoseWithCovarianceStamped
+from nav_msgs.msg import Odometry
+import numpy as np
+import rclpy
+from rclpy.serialization import deserialize_message
+from rclpy.time import Time
+from rosgraph_msgs.msg import Clock
+from sensor_msgs.msg import LaserScan
+from std_srvs.srv import Trigger
+from tf2_msgs.msg import TFMessage
+from tf2_ros import StaticTransformBroadcaster
+from ugv_nav.cartographer_initial_pose import planar
+from ugv_slam.offline_map import messages, recorded_mounts
+
+
+class Replay:
+    """Use identical measurements and an identical map-frame start for both localizers."""
+
+    def __init__(self, bag, seconds):
+        self.bag, self.seconds = bag, seconds
+        self.reference = None
+        self.start_pose = None
+
+    def load_reference(self, trial):
+        states = trial.call('/get_trajectory_states', GetTrajectoryStates).trajectory_states
+        frozen = [i for i, s in zip(states.trajectory_id, states.trajectory_state)
+                  if s == TrajectoryStates.FROZEN]
+        if len(frozen) != 1:
+            raise ValueError('Select a map containing one recorded trajectory')
+        result = trial.call('/trajectory_query', TrajectoryQuery, trajectory_id=frozen[0])
+        poses = result.trajectory
+        self.start_pose = poses[0].pose
+        self.reference = np.array([(Time.from_msg(p.header.stamp).nanoseconds * 1.e-9,
+                                    *planar(p.pose)) for p in poses])
+        self.reference[:, 3] = np.unwrap(self.reference[:, 3])
+
+    def run(self, trial):
+        node = trial.node
+        # No recorded /cmd_vel, goal or global correction may enter this domain.
+        kinds = {'/tf': TFMessage, '/odom': Odometry, '/scan': LaserScan}
+        writers = {topic: node.create_publisher(kind, topic, 20) for topic, kind in kinds.items()}
+        clock = node.create_publisher(Clock, '/clock', 10)
+        mounts = StaticTransformBroadcaster(node)
+        mounts.sendTransform(recorded_mounts(self.bag, False).transforms)
+        trial.wait('map and /initialpose', lambda: trial.maps and
+                   trial.initial.get_subscription_count(), 30)
+        trial.wait('localization active', lambda: trial.call(
+            '/lifecycle_manager_localization/is_active', Trigger).success)
+        if trial.backend == 'cartographer':
+            self.load_reference(trial)
+        if self.reference is None:
+            raise RuntimeError('Missing reference trajectory from Cartographer')
+        start = next(messages(self.bag, kinds))[2]
+        if abs(start * 1.e-9 - self.reference[0, 0]) > 3.:
+            raise ValueError('Recording timestamps do not match the home pose graph')
+        initial = PoseWithCovarianceStamped()
+        initial.header.stamp = Time(nanoseconds=start).to_msg()
+        initial.header.frame_id = 'map'
+        initial.pose.pose = self.start_pose
+        for i in (0, 7, 35):
+            initial.pose.covariance[i] = .025**2
+        clock.publish(Clock(clock=initial.header.stamp))
+        trial.pump(.3)
+        trial.initial.publish(initial)
+        trial.pump(.3)
+        counts = Counter()
+        samples = []
+        tick = start + 2_000_000_000
+        begin = time.monotonic()
+        for topic, data, stamp in messages(self.bag, kinds):
+            elapsed = (stamp - start) * 1.e-9
+            if self.seconds and elapsed > self.seconds:
+                break
+            msg = deserialize_message(data, kinds[topic])
+            if topic == '/tf':
+                msg.transforms = [tf for tf in msg.transforms if tf.header.frame_id == 'odom'
+                                  and tf.child_frame_id == 'base_footprint']
+                if not msg.transforms:
+                    continue
+            remaining = begin + elapsed - time.monotonic()
+            if remaining > 0.:
+                trial.pump(remaining)
+            clock.publish(Clock(clock=Time(nanoseconds=stamp).to_msg()))
+            writers[topic].publish(msg)
+            counts[topic] += 1
+            rclpy.spin_once(node, timeout_sec=0.)
+            if stamp >= tick:
+                # Compare both TF chains at the same time after processing latency.
+                at = Time(nanoseconds=tick - 1_000_000_000)
+                if trial.tf.can_transform('map', 'base_footprint', at):
+                    tf = trial.tf.lookup_transform('map', 'base_footprint', at).transform
+                    p, q = tf.translation, tf.rotation
+                    samples.append((at.nanoseconds * 1.e-9, p.x, p.y,
+                                    2 * math.atan2(q.z, q.w)))
+                tick += 200_000_000
+        trial.note(f'{self.bag.name} · {elapsed:.1f} s · {dict(counts)}')
+        if not samples or not all(counts.values()) or set(counts) != set(kinds):
+            raise RuntimeError('Insufficient inputs or no map -> base_footprint TF')
+        if node.count_publishers('/cmd_vel') or node.count_publishers('/cmd_vel_nav'):
+            raise RuntimeError('Unexpected velocity source during replay')
+        times, x, y, yaw = np.asarray(samples).T
+        ref = self.reference
+        dx = x - np.interp(times, ref[:, 0], ref[:, 1])
+        dy = y - np.interp(times, ref[:, 0], ref[:, 2])
+        da = yaw - np.interp(times, ref[:, 0], ref[:, 3])
+        angular = np.degrees(np.abs(np.arctan2(np.sin(da), np.cos(da))))
+        position = np.hypot(dx, dy)
+        ticks = (tick - start - 2_000_000_000) // 200_000_000
+        trial.note(f'5 Hz 对齐 · {len(times)} / {ticks} 个有效 TF 样本 · 无速度发布者')
+        for label, values, unit in (('位置', position, 'm'), ('朝向', angular, '°')):
+            median, p95, worst = np.percentile(values, [50, 95, 100])
+            trial.note(f'{label}差异 · 中位 {median:.3f} {unit} · '
+                       f'P95 {p95:.3f} {unit} · 最大 {worst:.3f} {unit}')
+        if times[-1] < start*1.e-9 + elapsed - 2.:
+            raise RuntimeError('Localization TF stopped before playback ended')

@@ -180,17 +180,19 @@ def flatten(data, prefix=''):
 
 
 class Trial:
-    def __init__(self, node, backend, children, note):
+    def __init__(self, node, backend, children, note, simulate=True):
         self.node, self.backend, self.children, self.note = node, backend, children, note
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, node)
-        self.robot = VirtualRover(node, self.tf)
         self.initial = node.create_publisher(PoseWithCovarianceStamped, '/initialpose', 1)
-        self.goal = node.create_publisher(PoseStamped, '/goal_pose', 1)
         self.goals, self.plans, self.raw_commands = {}, [], []
         self.maps = []
         transient = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         node.create_subscription(OccupancyGrid, '/map', self.maps.append, transient)
+        if not simulate:
+            return
+        self.robot = VirtualRover(node, self.tf)
+        self.goal = node.create_publisher(PoseStamped, '/goal_pose', 1)
         node.create_subscription(GoalStatusArray, '/navigate_to_pose/_action/status',
                                  self.status, 10)
         node.create_subscription(NavPath, '/plan', self.plans.append, 10)
@@ -392,8 +394,8 @@ class Trial:
                 self.drive(target)
 
 
-def exercise(backend, mode, domain, log, note):
-    """Only launch robot_state_publisher, the public odometry relay and Nav2."""
+def exercise(backend, mode, domain, log, note, replay):
+    """Use a fresh loopback-only domain, free of any other ROS participants."""
     only, compose = mode == 'localization', mode == 'composition'
     os.environ.update(ROS_DOMAIN_ID=str(domain), ROS_LOCALHOST_ONLY='1')
     rclpy.init(args=[])
@@ -403,18 +405,24 @@ def exercise(backend, mode, domain, log, note):
         while time.monotonic() < until:
             rclpy.spin_once(node, timeout_sec=.05)
         require(node.get_node_names() == [node.get_name()], f'ROS domain {domain} is not empty')
-        urdf = Path(get_package_share_directory('ugv_bringup')) / 'urdf/ugv_rover.urdf'
         launch = ['ros2', 'launch', 'ugv_nav', f'nav2_{backend}.launch.py']
-        if only:
-            launch.append('mode:=localization')
-        elif not compose:
-            launch.append('use_composition:=False')
-        commands = [[executable('robot_state_publisher', 'robot_state_publisher'), str(urdf)],
-                    [executable('ugv_bringup', 'odom_interface')], launch]
+        if replay:
+            commands = [launch + ['mode:=localization', 'use_sim_time:=true']]
+        else:
+            urdf = Path(get_package_share_directory('ugv_bringup')) / 'urdf/ugv_rover.urdf'
+            if only:
+                launch.append('mode:=localization')
+            elif not compose:
+                launch.append('use_composition:=False')
+            commands = [[executable('robot_state_publisher', 'robot_state_publisher'), str(urdf)],
+                        [executable('ugv_bringup', 'odom_interface')], launch]
         with ExitStack() as stack:
             children = [stack.enter_context(process(cmd, log)) for cmd in commands]
-            trial = Trial(node, backend, children, note)
-            trial.run(only, compose)
+            trial = Trial(node, backend, children, note, simulate=not replay)
+            if replay:
+                replay.run(trial)
+            else:
+                trial.run(only, compose)
         require(all(p.returncode == 0 for p in children), [p.returncode for p in children])
     finally:
         node.destroy_node()
@@ -427,7 +435,25 @@ def main():
     parser.add_argument('--backend', choices=['amcl', 'cartographer'], action='append')
     parser.add_argument('--mode', choices=['composition', 'processes', 'localization'],
                         action='append')
+    parser.add_argument('--bag', type=Path, help='Replay the home mapping bag')
+    parser.add_argument('--seconds', type=int, default=90, help='Replay seconds, 0 for full bag')
     args = parser.parse_args()
+    replay = None
+    heading = 'Nav2 双定位软件闭环验收'
+    description = (f'使用 home 栅格模拟顺时针雷达与差速运动，起点为 {START}，坐标单位为 m、m、rad。'
+                   '真实定位节点提供全局 TF，Nav2 从 /goal_pose 生成规划与速度，虚拟底盘积分后经 '
+                   'odom_interface 反馈。')
+    if args.bag:
+        if args.mode or args.backend or args.seconds < 0:
+            parser.error('--bag runs both localizers and requires nonnegative --seconds')
+        from navigation_replay import Replay
+        replay = Replay(args.bag, args.seconds)
+        args.mode, args.backend = ['replay'], ['cartographer', 'amcl']
+        heading = 'Nav2 建图录包定位对照'
+        description = ('两套定位使用相同的冻结轨迹起点和传感器录包。按原始时间回放，'
+                       '只输入雷达、里程计、车体 TF 和时钟，不回放控制指令或全局定位。'
+                       '通过表示数据和定位 TF 可用并且进程正常关停。差异以同一录包生成的'
+                       '冻结建图轨迹为参考，不能当作独立真值或实车精度。')
     now = datetime.now()
     run = ROOT / 'data' / now.strftime('navigation-%Y%m%d-%H%M%S-%f')
     run.mkdir(parents=True)
@@ -450,7 +476,7 @@ def main():
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp, log.open('w') as stream:
                 os.environ.update(TMPDIR=tmp, ROS_LOG_DIR=tmp)
                 try:
-                    exercise(backend, mode, 90 + len(results), stream, note)
+                    exercise(backend, mode, 90 + len(results), stream, note, replay)
                     stream.flush()
                     issues = [line for line in log.read_text(errors='replace').splitlines()
                               if 'process has died' in line or 'escalating to SIG' in line]
@@ -468,16 +494,14 @@ def main():
     report = run / 'report.html'
     content = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nav2 双定位软件闭环验收 · {len(results)-failures}/{len(results)} 通过</title>
+<title>{heading} · {len(results)-failures}/{len(results)} 通过</title>
 <style>body{{margin:3em auto;max-width:900px;padding:0 1em;color:#152d3b;background:#f4f7fa;
 font:16px/1.7 system-ui,sans-serif}}h1,h2{{line-height:1.35}}h2{{font-size:1.15rem;color:#15705c}}
 section{{padding:.4em 1.3em;background:white;margin:1em auto;border-radius:.7em}}
 li{{margin:.4em 0;overflow-wrap:anywhere}}small{{color:#586d80}}</style>
 <small>Jetson · ROS 2 Humble · {revision} · {now:%Y-%m-%d %H:%M:%S}</small>
-<h1>Nav2 双定位软件闭环验收</h1><b>{len(results)-failures} / {len(results)} 组通过</b>
-<p>使用 home 栅格模拟顺时针雷达与差速运动，起点为 {START}，坐标单位为 m、m、rad。
-真实定位节点提供全局 TF，Nav2 从 /goal_pose 生成规划与速度，虚拟底盘积分后经
-odom_interface 反馈。结果描述软件闭环，未接入车体或 Foxglove。每次使用独立本机 ROS 域。</p>
+<h1>{heading}</h1><b>{len(results)-failures} / {len(results)} 组通过</b>
+<p>{description}未接入车体或 Foxglove。每次使用独立本机 ROS 域。</p>
 {''.join(results)}</html>"""
     report.write_text(content, encoding='utf-8')
     print(report)
