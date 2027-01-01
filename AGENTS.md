@@ -39,7 +39,9 @@ If authentication, network access, conflicts or local edits block synchronizatio
 
 ## Navigation maps
 
-Start Nav2 through `ros2 launch ugv_nav navigation.launch.py map_name:=home`.
+With `/scan`, `/odom` and TF running, launch one localizer for Nav2.
+Use `ros2 launch ugv_nav nav2_amcl.launch.py map_name:=home` for AMCL or
+`ros2 launch ugv_nav nav2_cartographer.launch.py map_name:=home` for frozen Cartographer.
 Keep each site's `map.yaml`, `map.pgm` and Cartographer `map.pbstream` together in
 `ros2_ws/src/ugv_nav/map/<name>/`. Always resolve live maps from this directory.
 Use the installed `ugv_nav` share only for standalone deployments without source.
