@@ -22,6 +22,8 @@ Nav2 统一用 `base_footprint` 作为机器人基座，局部代价地图用 `o
 | `./scripts/run.sh odom_source:=fused` | 由在线融合提供位姿，保留底盘瞬时速度和协方差。 |
 | `ros2 launch ugv_bringup bringup.launch.py use_oak:=false` | 加载 `source install/setup.bash` 后可单独运行底盘与雷达，无需相机、RF2O 或 VINS。 |
 
+`./scripts/run.sh` 默认将底盘角速度死区设为 0，保留导航的小角度纠偏。所有通过此脚本启动的实验均生效。需要旧行为时使用 `./scripts/run.sh yaw_deadband:=0.2`。直接启动 `ugv_bringup` 仍默认使用 0.2 rad/s。
+
 接口只订阅选中的一路。断流时停止更新，保留原时间戳，不自动切换轨迹。拒绝帧名错误、无效数值、重复或倒序、提前超过 20 ms 或过期至少 250 ms 的数据。仿真时钟回退时重新开始。只有选用 `raw` 才能在三路启动中设置 `use_fusion:=false`。单独执行 `serial_node` 只提供底盘原始数据，需要公共接口时另起 `ros2 run ugv_bringup odom_interface`。
 
 ### 无硬件联调

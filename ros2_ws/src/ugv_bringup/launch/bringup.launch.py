@@ -9,6 +9,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 from ament_index_python.packages import get_package_share_directory
 
@@ -49,6 +50,7 @@ def generate_launch_description():
                 "do_servo_calib": False,
                 "sample_period_ms": LaunchConfiguration("sample_period_ms"),
                 "use_yaw_pi": LaunchConfiguration("use_yaw_pi"),
+                "yaw_deadband": ParameterValue(LaunchConfiguration("yaw_deadband"), value_type=float),
             }
         ],
     )
@@ -105,6 +107,7 @@ def generate_launch_description():
                                   description='Source for /odom and the matching vehicle TF'),
             DeclareLaunchArgument('sample_period_ms', default_value='20'),
             DeclareLaunchArgument('use_yaw_pi', default_value='true'),
+            DeclareLaunchArgument('yaw_deadband', default_value='0.2'),
             DeclareLaunchArgument('use_speaker', default_value='true'),
             DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
             DeclareLaunchArgument('speaker_odom_topics', default_value='[odom]'),

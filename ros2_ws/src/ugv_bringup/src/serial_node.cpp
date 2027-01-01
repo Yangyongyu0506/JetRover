@@ -3,6 +3,7 @@
 #include <functional>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/twist.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -35,6 +37,13 @@ public:
     pub_name_joints_ = this->declare_parameter<std::string>("joints_topic", "joint_states");
     sub_name_vel_ = this->declare_parameter<std::string>("vel_topic", "cmd_vel");
     this->declare_parameter<bool>("use_yaw_pi", true);
+    rcl_interfaces::msg::ParameterDescriptor deadband;
+    deadband.read_only = true;
+    deadband.description = "Ignore angular velocities smaller than this magnitude in rad/s";
+    yaw_deadband_ = this->declare_parameter<double>("yaw_deadband", 0.2, deadband);
+    if (!std::isfinite(yaw_deadband_) || yaw_deadband_ < 0.0) {
+      throw std::invalid_argument("yaw_deadband must be finite and nonnegative");
+    }
     sub_name_lights_ = this->declare_parameter<std::string>("lights_topic", "led_strl");
     sub_name_servos_ = this->declare_parameter<std::string>("servos_topic", "servos");
     do_servo_calib_ = this->declare_parameter<bool>("do_servo_calib", false);
@@ -303,7 +312,7 @@ private:
     }
     double vx = msg->linear.x;
     double wz = msg->angular.z;
-    if (wz > -0.2 && wz < 0.2) {
+    if (std::abs(wz) < yaw_deadband_) {
       wz = 0.0;
     }
     base_->SendCommand(nlohmann::json{{"T", 13}, {"X", vx}, {"Z", wz},
@@ -363,6 +372,7 @@ private:
   bool do_servo_calib_{true};
   double calib_timeout_sec_{10.0};
   double sample_period_ms_{50.0};
+  double yaw_deadband_{0.2};
 
   std::unique_ptr<BaseController> base_;
   bool calib_pending_{false};

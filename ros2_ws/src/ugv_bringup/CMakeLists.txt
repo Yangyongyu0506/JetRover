@@ -55,6 +55,7 @@ target_include_directories(serial_node PUBLIC include)
 target_link_libraries(serial_node ugv_bringup_cpp_base)
 ament_target_dependencies(serial_node
   rclcpp
+  rcl_interfaces
   ament_index_cpp
   diagnostic_msgs
   geometry_msgs
