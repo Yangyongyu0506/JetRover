@@ -47,7 +47,7 @@ class InitialPose(Node):
         self.active = None
         # Service completions must run while the timer awaits their futures.
         group = MutuallyExclusiveCallbackGroup()
-        self.services = {
+        self.carto = {
             srv: self.create_client(srv, name, callback_group=group)
             for srv, name in (
                 (GetTrajectoryStates, 'get_trajectory_states'),
@@ -72,14 +72,14 @@ class InitialPose(Node):
 
     async def call(self, srv, **fields):
         """Check the Cartographer status in addition to transport success."""
-        response = await self.services[srv].call_async(srv.Request(**fields))
+        response = await self.carto[srv].call_async(srv.Request(**fields))
         if response.status.code != StatusCode.OK:
             raise RuntimeError(f'{srv.__name__}: {response.status.message}')
         return response
 
     async def initialize(self):
         """Start relative to a frozen trajectory, replacing only our previous one."""
-        if self.pending is None or not all(c.service_is_ready() for c in self.services.values()):
+        if self.pending is None or not all(c.service_is_ready() for c in self.carto.values()):
             return
         target, self.pending = self.pending, None
         try:

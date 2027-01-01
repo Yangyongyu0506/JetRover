@@ -354,6 +354,11 @@ class Trial:
         grid = self.call('/map_server/map', GetMap).map
         require(grid.header.frame_id == 'map' and grid.data == self.maps[-1].data,
                 'Service and latched grid disagree')
+        if self.backend == 'cartographer':
+            states = self.call('/get_trajectory_states', GetTrajectoryStates).trajectory_states
+            require(states.trajectory_id and set(states.trajectory_state) == {
+                TrajectoryStates.FROZEN}, f'Expected only frozen trajectories: {states}')
+            self.note('初始位姿前仅载入冻结轨迹')
         self.robot.load(grid)
         self.pump(1.)
         require(not self.localized() and not self.robot.cmd, 'Unexpected startup pose or motion')

@@ -24,14 +24,16 @@ def cartographer(metadata, args):
                  'autostart': args['autostart'].lower() == 'true',
                  'node_names': ['map_server'],
              }]),
+        # gflags requires the value in the same argument for a boolean flag.
         Node(package='cartographer_ros', executable='cartographer_node',
              name='cartographer_node', output='screen', parameters=[clock],
              arguments=['-configuration_directory', directory,
                         '-configuration_basename', basename,
-                        '-load_state_filename', str(state), '-load_frozen_state', 'true',
-                        '-start_trajectory_with_default_topics', 'false'],
+                        '-load_state_filename', str(state), '-load_frozen_state=true',
+                        '-start_trajectory_with_default_topics=false'],
              on_exit=Shutdown(reason='Cartographer localization stopped')),
         Node(package='ugv_nav', executable='cartographer_initial_pose',
+             on_exit=Shutdown(reason='Cartographer initial pose adapter stopped'),
              output='screen', parameters=[clock, {
                  'configuration_directory': directory,
                  'configuration_basename': basename,
