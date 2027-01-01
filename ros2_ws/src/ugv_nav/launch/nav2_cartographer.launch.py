@@ -9,6 +9,12 @@ from ugv_nav.maps import map_state
 from ugv_nav.stack import rover_navigation
 
 
+def stop_if_needed(event, context):
+    """Stop navigation if a localization process exits outside normal shutdown."""
+    if not context.is_shutdown:
+        return [Shutdown(reason=f'{event.process_name} stopped')]
+
+
 def cartographer(metadata, args):
     """Serve the PGM once and localize against the frozen state on /initialpose."""
     state = map_state(metadata)
@@ -31,9 +37,9 @@ def cartographer(metadata, args):
                         '-configuration_basename', basename,
                         '-load_state_filename', str(state), '-load_frozen_state=true',
                         '-start_trajectory_with_default_topics=false'],
-             on_exit=Shutdown(reason='Cartographer localization stopped')),
+             on_exit=stop_if_needed),
         Node(package='ugv_nav', executable='cartographer_initial_pose',
-             on_exit=Shutdown(reason='Cartographer initial pose adapter stopped'),
+             on_exit=stop_if_needed,
              output='screen', parameters=[clock, {
                  'configuration_directory': directory,
                  'configuration_basename': basename,

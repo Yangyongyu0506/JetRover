@@ -85,7 +85,7 @@ local_costmap:
       rolling_window: true
       width: 3
       height: 3
-      resolution: 0.05
+      resolution: 0.025
       update_frequency: 10.0
       robot_radius: 0.19
       footprint_padding: 0.0
@@ -114,7 +114,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_footprint
       transform_tolerance: 0.5
-      resolution: 0.05
+      resolution: 0.025
       update_frequency: 5.0
       robot_radius: 0.19
       footprint_padding: 0.0

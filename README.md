@@ -140,8 +140,10 @@ ros2 launch ugv_nav nav2_cartographer.launch.py
 
 两个入口默认 `map_name:=home`、`use_composition:=True`。可传 `use_composition:=False` 以独立进程运行，
 回放时传 `use_sim_time:=true`。默认参数见 [nav2.yaml](ros2_ws/src/ugv_nav/config/nav2.yaml)，
-可用 `params_file:=/绝对路径/参数.yaml` 覆盖。车体半径 0.19 m，膨胀半径 0.40 m，代价系数 5.0。
+可用 `params_file:=/绝对路径/参数.yaml` 覆盖。全局代价地图跟随地图分辨率，局部窗口为 3 × 3 m、0.025 m/格。
+车体半径 0.19 m，膨胀半径 0.40 m，代价系数 5.0。
 NavFn A* 配合 RPP，前进最高 0.30 m/s，转速上限 1.0 rad/s，到达容差 0.10 m 和 0.15 rad。
+Nav2 首次进入位置容差后锁定位置判据，再检查朝向。以导航动作成功为准，停车后的定位估计可能继续变化。
 默认恢复动作包括旋转和倒车，实车操作前留出空间。`run.sh` 默认关闭底盘角速度死区，旧设置用 `yaw_deadband:=0.2`。
 
 地图优先从 `src/ugv_nav/map/<名称>/` 读取，无源码的独立部署读取 `share/ugv_nav/map/`。

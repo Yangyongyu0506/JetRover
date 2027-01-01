@@ -50,6 +50,9 @@ options = {
 }
 
 MAP_BUILDER.use_trajectory_builder_2d = true
+-- A new LD06 sweep starts before the last odometry sample of the previous
+-- trajectory. Keep ordering checks within each trajectory on reinitialization.
+MAP_BUILDER.collate_by_trajectory = true
 -- Interleave odometry with scan subdivisions, matching once per revolution.
 TRAJECTORY_BUILDER_2D.num_accumulated_range_data = options.num_subdivisions_per_laser_scan
 TRAJECTORY_BUILDER_2D.use_imu_data = false

@@ -24,6 +24,7 @@ from cartographer_ros_msgs.srv import GetTrajectoryStates
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath
 from nav_msgs.srv import GetMap
+from nav2_msgs.srv import GetCostmap
 import numpy as np
 from rcl_interfaces.srv import GetParameters
 import rclpy
@@ -375,6 +376,15 @@ class Trial:
         self.check_graph(only, compose)
         self.check_params(only)
         if not only:
+            for kind, frame, width, height, resolution in (
+                    ('global', 'map', grid.info.width, grid.info.height, grid.info.resolution),
+                    ('local', 'odom', 120, 120, .025)):
+                costmap = self.call(f'/{kind}_costmap/get_costmap', GetCostmap).map
+                meta = costmap.metadata
+                require(costmap.header.frame_id == frame and
+                        (meta.size_x, meta.size_y) == (width, height) and
+                        math.isclose(resolution, meta.resolution, abs_tol=1e-6), meta)
+                self.note(f'{kind} 实际代价地图 {width} × {height} · {resolution:.3f} m/格')
             for target in GOALS:
                 self.drive(target)
 
