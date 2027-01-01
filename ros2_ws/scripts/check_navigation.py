@@ -74,12 +74,15 @@ def executable(package, name):
 @contextmanager
 def process(args, log):
     """Stop only this test's own subprocesses, also when an assertion fails."""
-    child = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
     try:
         yield child
     finally:
         if child.poll() is None:
-            os.killpg(child.pid, signal.SIGINT)
+            # Non-interactive ros2 launch forwards SIGINT to its own children.
+            # Signalling the whole group here would interrupt their cleanup twice.
+            child.send_signal(signal.SIGINT)
         try:
             child.wait(timeout=15)
         except subprocess.TimeoutExpired:
@@ -451,7 +454,7 @@ def main():
                     stream.flush()
                     issues = [line for line in log.read_text(errors='replace').splitlines()
                               if 'process has died' in line or 'escalating to SIG' in line]
-                    require(not issues, issues[:3])
+                    require(not issues, [line.split(', cmd ')[0] for line in issues[:3]])
                     passed = True
                     note('所有进程正常退出')
                 except Exception as exc:
