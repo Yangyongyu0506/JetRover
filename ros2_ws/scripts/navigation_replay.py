@@ -2,6 +2,7 @@
 
 from collections import Counter
 import math
+from pathlib import Path
 import time
 
 from cartographer_ros_msgs.msg import TrajectoryStates
@@ -19,6 +20,39 @@ from tf2_msgs.msg import TFMessage
 from tf2_ros import StaticTransformBroadcaster
 from ugv_nav.cartographer_initial_pose import planar
 from ugv_slam.offline_map import messages, recorded_mounts
+
+
+def localization_process(trial):
+    """Select only this launch's localization executable, excluding the player."""
+    try:
+        import psutil
+    except ImportError:
+        trial.note('缺少 python3-psutil，跳过进程资源采样')
+        return None
+    target = 'cartographer_node' if trial.backend == 'cartographer' else 'amcl'
+    launch = psutil.Process(trial.children[0].pid)
+    matches = [p for p in launch.children(recursive=True) if Path(p.exe()).name == target]
+    if len(matches) != 1:
+        raise RuntimeError(f'Expected one {target} process under launch, found {len(matches)}')
+    return matches[0]
+
+
+def resource_sample(process):
+    """Capture cumulative CPU time for all threads and resident memory."""
+    cpu = process.cpu_times()
+    return time.monotonic(), cpu.user + cpu.system, process.memory_info().rss / 2**20
+
+
+def report_resources(trial, process, readings):
+    """Use wall time and whole one-second windows for CPU load percentiles."""
+    times, cpu, rss = np.asarray(readings).T
+    average = 100 * (cpu[-1] - cpu[0]) / (times[-1] - times[0])
+    dt = np.diff(times)
+    windows = 100 * np.diff(cpu)[dt >= .9] / dt[dt >= .9]
+    high = f' · 1 s 窗口 P95 {np.percentile(windows, 95):.1f}%' if len(windows) else ''
+    trial.note(f'{Path(process.exe()).name} · 仅回放期间 · CPU 平均 {average:.1f}%{high}'
+               '（100% 为一个核心）')
+    trial.note(f'进程常驻内存 RSS · 中位 {np.median(rss):.1f} MiB · 采样峰值 {max(rss):.1f} MiB')
 
 
 class Replay:
@@ -62,7 +96,10 @@ class Replay:
         if abs(start * 1.e-9 - self.reference[0, 0]) > 3.:
             raise ValueError('Recording timestamps do not match the home pose graph')
         initial = PoseWithCovarianceStamped()
-        initial.header.stamp = Time(nanoseconds=start).to_msg()
+        # The initial pose adapter uses a simulated-time timer. Give it one
+        # tick before the first sensor sample, even at accelerated rates.
+        carto = trial.backend == 'cartographer'
+        initial.header.stamp = Time(nanoseconds=start - (200_000_000 if carto else 0)).to_msg()
         initial.header.frame_id = 'map'
         initial.pose.pose = self.start_pose
         for i in (0, 7, 35):
@@ -71,6 +108,12 @@ class Replay:
         trial.pump(.3)
         trial.initial.publish(initial)
         trial.pump(.3)
+        if carto:
+            clock.publish(Clock(clock=Time(nanoseconds=start).to_msg()))
+            trial.wait('Cartographer scan and odometry subscriptions', lambda: all(
+                writers[name].get_subscription_count() for name in ('/scan', '/odom')))
+        else:
+            trial.wait('AMCL scan subscription', writers['/scan'].get_subscription_count)
         stamps = []
 
         def record_corrections(msg):
@@ -85,7 +128,10 @@ class Replay:
         counts = Counter()
         samples = []
         tick = start + 2_000_000_000
+        process = localization_process(trial)
+        resources = [resource_sample(process)] if process else []
         begin = time.monotonic()
+        next_sample = begin + 1.
         for topic, data, stamp in messages(self.bag, kinds):
             elapsed = (stamp - start) * 1.e-9
             if self.seconds and elapsed > self.seconds:
@@ -106,6 +152,9 @@ class Replay:
             writers[topic].publish(msg)
             counts[topic] += 1
             rclpy.spin_once(node, timeout_sec=0.)
+            if process and time.monotonic() >= next_sample:
+                resources.append(resource_sample(process))
+                next_sample += 1.
             while stamp >= tick:
                 if any(p.poll() is not None for p in trial.children):
                     raise RuntimeError('Localization process exited during playback')
@@ -137,6 +186,9 @@ class Replay:
                     longest = max(missed, longest)
                 tick += 200_000_000
         wall = time.monotonic() - begin
+        if process:
+            resources.append(resource_sample(process))
+            report_resources(trial, process, resources)
         trial.note(f'{self.bag.name} · {elapsed:.1f} s · {dict(counts)}')
         trial.note(f'实测 {elapsed/wall:.2f}× · 耗时 {wall:.1f} s · '
                    f'发包延迟 P95 {np.percentile(delays, 95):.1f} ms（墙钟）')
