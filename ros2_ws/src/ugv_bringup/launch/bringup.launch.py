@@ -27,12 +27,21 @@ def state_publisher(context):
             if len(values) != 3 or not all(math.isfinite(v) for v in values):
                 raise ValueError(f'Invalid {field} in {path}')
             origin.set(key, ' '.join(map(str, values)))
+    # The base supplies no wheel angles. Let robot_state_publisher compute
+    # the four wheel transforms from the same model as the sensor mounts.
+    wheels = [j.attrib['name'] for j in robot.findall("./joint[@type='continuous']")
+              if j.find('child').attrib['link'].endswith('_wheel_link')]
     return [Node(
         package='robot_state_publisher',
         executable='robot_state_publisher',
         name='robot_state_publisher',
         output='screen',
         parameters=[{'robot_description': ET.tostring(robot.getroot(), encoding='unicode')}],
+    ), Node(
+        package='ugv_description',
+        executable='wheel_rest_pose',
+        condition=IfCondition(LaunchConfiguration('publish_wheel_rest_pose')),
+        parameters=[{'wheel_joints': wheels}],
     )]
 
 
@@ -104,6 +113,8 @@ def generate_launch_description():
             DeclareLaunchArgument('oak_extrinsics', default_value='',
                                   description='Optional fit_board.py pose JSON'),
             DeclareLaunchArgument('use_base', default_value='true'),
+            DeclareLaunchArgument('publish_wheel_rest_pose', default_value='true',
+                                  description='Disable when providing wheel joint states'),
             DeclareLaunchArgument('odom_source', default_value='raw', choices=['raw', 'fused'],
                                   description='Source for /odom and the matching vehicle TF'),
             DeclareLaunchArgument('sample_period_ms', default_value='20'),

@@ -70,6 +70,17 @@ Jetson 默认使用组合模式（`use_composition:=True`）。本仓库的 Nav2
 
 脚本以仓库内的 `data/` 保存本机数据。录包在 `drive_tests/`，VINS 配置快照和轨迹在 `vins/`。可在两个终端设置同一绝对路径 `UGV_DATA_DIR`。直接用 ros2 launch 或 ros2 run 时，未指定该变量的 VINS 与 OAK 工具默认写到 `~/.ros/jetrover/`。
 
+### 四轮底盘显示
+
+Foxglove 的 3D 面板中，将 **Scene → Mesh up-axis** 设为 **Z-up**，重新加载
+`/robot_description` 并使用 TF 驱动模型。以 `base_footprint` 为固定坐标系时，
+从侧面应看到前后两个轮子，雷达位于车顶。Y-up 会让 STL 车身和轮子侧翻。
+
+底盘没有上报四轮关节角。`ugv_bringup` 默认以 10 Hz 发布四轮零位到
+`/joint_states`，由 `robot_state_publisher` 生成轮子 TF。零位只用于显示，
+不表示实测转角。接入轮角数据时，给 `bringup.launch.py` 传入
+`publish_wheel_rest_pose:=false`，避免同一关节有两个数据源。
+
 ### 轻量录制与离线建图
 
 在 `~/UGV_Rover/ros2_ws` 操作。首次部署时确认已安装 `ros-humble-cartographer-ros`，
