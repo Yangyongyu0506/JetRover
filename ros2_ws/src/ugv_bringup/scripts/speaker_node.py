@@ -1,83 +1,68 @@
 #!/usr/bin/env python3
-"""Play the rover's local WAV prompt once when the requested odometry is live."""
+"""Serialize the rover's local WAV prompts on one ALSA device."""
 
 from functools import partial
-import math
 from pathlib import Path
 import subprocess
-import time
 
 from ament_index_python.packages import get_package_share_directory
-from nav_msgs.msg import Odometry
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
 from std_srvs.srv import Trigger
 
 
 class SpeakerNode(Node):
     def __init__(self):
         super().__init__('speaker_node')
-        sound = Path(get_package_share_directory('ugv_bringup')) / 'sounds' / 'initialization.wav'
-        self.wav = self.declare_parameter('wav_file', str(sound)).value
+        sounds = Path(get_package_share_directory('ugv_bringup')) / 'sounds'
         self.device = self.declare_parameter('device', 'plughw:CARD=Device,DEV=0').value
-        self.create_service(Trigger, '~/play', self.replay)
-        self.inputs = []
-        self.last_valid = {}
-        self.attempts = 0
-        if self.declare_parameter('auto_announce', True).value:
-            topics = self.declare_parameter(
-                'odom_topics', ['odom/raw', 'odom/laser', 'vins/odometry']).value
-            for topic in topics:
-                sub = self.create_subscription(
-                    Odometry, topic, partial(self.observe, topic), qos_profile_sensor_data)
-                self.inputs.append(sub)
-            self.timer = self.create_timer(0.1, self.check_ready)
-            self.get_logger().info('Waiting for odometry on ' + ', '.join(topics))
+        self.auto = self.declare_parameter('auto_announce', True).value
+        self.prompts = {name: str(sounds / f'{name}_initialization.wav')
+                        for name in ('radio', 'odometry', 'navigation')}
+        # Keep the existing manual playback service and its file override.
+        self.prompts['play'] = self.declare_parameter(
+            'wav_file', str(sounds / 'initialization.wav')).value
+        self.create_service(Trigger, '~/radio', partial(self.play, self.prompts['radio']))
 
-    def observe(self, topic, msg):
-        p, q = msg.pose.pose.position, msg.pose.pose.orientation
-        values = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
-        norm_sq = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w
-        if all(map(math.isfinite, values)) and abs(norm_sq - 1.0) < 0.01:
-            self.last_valid[topic] = time.monotonic()
-        else:
-            self.last_valid.pop(topic, None)
+    def start(self):
+        # Even if odometry is already live, finish the radio cue before
+        # advertising the remaining services to launch clients.
+        if self.auto:
+            self.announce_startup()
+        for name in ('odometry', 'navigation', 'play'):
+            self.create_service(Trigger, f'~/{name}', partial(self.play, self.prompts[name]))
 
-    def check_ready(self):
-        # VINS publishes odometry only after entering NON_LINEAR. Require the
-        # earlier streams to still be live at that point, regardless of order.
-        if len(self.last_valid) != len(self.inputs) or not self.inputs:
-            return
-        if time.monotonic() - min(self.last_valid.values()) > 1.0:
-            return
-        self.attempts += 1
-        ok, _ = self.play()
-        if not ok and self.attempts < 3:
-            self.timer.timer_period_ns = 1_000_000_000
-            return
-        self.timer.cancel()
-        for sub in self.inputs:
-            self.destroy_subscription(sub)
-        self.inputs.clear()
+    def announce_startup(self):
+        client = self.create_client(Trigger, '~/radio')
+        try:
+            if not client.wait_for_service(timeout_sec=3.0):
+                self.get_logger().warning('Radio announcement service unavailable')
+                return
+            # Called before the main spin, never from a service callback.
+            future = client.call_async(Trigger.Request())
+            rclpy.spin_until_future_complete(self, future, timeout_sec=10.0)
+            if not future.done():
+                self.get_logger().warning('Radio announcement timed out')
+        finally:
+            self.destroy_client(client)
 
-    def play(self):
-        # Only this dedicated node waits for aplay. Never invoke a shell.
+    def play(self, path, request, response):
+        # The default mutually exclusive callback group queues simultaneous requests.
         try:
             result = subprocess.run(
-                ['aplay', '-q', '-D', self.device, '--', self.wav],
+                ['aplay', '-q', '-D', self.device, '--', path],
                 stderr=subprocess.PIPE, text=True, timeout=8)
             if result.returncode:
                 raise RuntimeError(result.stderr.strip() or f'aplay exited {result.returncode}')
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
-            self.get_logger().error(f'Speaker playback failed on {self.device}: {exc}')
-            return False, str(exc)
-        message = f'Played {self.wav} on {self.device}'
-        self.get_logger().info(message)
-        return True, message
-
-    def replay(self, request, response):
-        response.success, response.message = self.play()
+            response.success = False
+            response.message = f'Speaker playback failed on {self.device}: {exc}'
+            self.get_logger().error(response.message)
+        else:
+            response.success = True
+            response.message = f'Played {path} on {self.device}'
+            self.get_logger().info(response.message)
         return response
 
 
@@ -85,8 +70,9 @@ def main():
     rclpy.init()
     node = SpeakerNode()
     try:
+        node.start()
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

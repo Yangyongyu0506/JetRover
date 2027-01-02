@@ -4,13 +4,14 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
-    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction,
+    DeclareLaunchArgument, ExecuteProcess, GroupAction, IncludeLaunchDescription, OpaqueFunction,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.substitutions import ExecutableInPackage
 
 
 def include(package, launch_file, **arguments):
@@ -70,10 +71,14 @@ def generate_launch_description():
                 use_speaker=LaunchConfiguration('use_speaker'),
                 speaker_device=LaunchConfiguration('speaker_device'),
                 odom_source=LaunchConfiguration('odom_source'),
-                speaker_odom_topics='[odom, odom/laser, vins/odometry]',
                 base_port=LaunchConfiguration('base_port'),
                 lidar_port=LaunchConfiguration('lidar_port'),
                 oak_extrinsics=LaunchConfiguration('oak_extrinsics')),
+        ExecuteProcess(
+            condition=IfCondition(LaunchConfiguration('use_speaker')),
+            cmd=[ExecutableInPackage('announce_ready', 'ugv_bringup'),
+                 '/speaker_node/odometry', '/odom', '/odom/laser', '/vins/odometry'],
+            output='screen'),
         Node(package='rf2o_laser_odometry', executable='rf2o_laser_odometry_node',
              output='screen', parameters=[{
                  'laser_scan_topic': '/scan',

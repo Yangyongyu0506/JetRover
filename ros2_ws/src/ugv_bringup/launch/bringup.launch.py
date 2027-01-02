@@ -77,9 +77,7 @@ def generate_launch_description():
         executable='speaker_node',
         output='screen',
         parameters=[{
-            'device': LaunchConfiguration('speaker_device'),
-            'auto_announce': LaunchConfiguration('use_base'),
-            'odom_topics': LaunchConfiguration('speaker_odom_topics'),
+            'device': ParameterValue(LaunchConfiguration('speaker_device'), value_type=str),
         }],
     )
     camera = IncludeLaunchDescription(
@@ -122,7 +120,6 @@ def generate_launch_description():
             DeclareLaunchArgument('yaw_deadband', default_value='0.2'),
             DeclareLaunchArgument('use_speaker', default_value='true'),
             DeclareLaunchArgument('speaker_device', default_value='plughw:CARD=Device,DEV=0'),
-            DeclareLaunchArgument('speaker_odom_topics', default_value='[odom]'),
             serial_node,
             odom_interface,
             speaker_node,

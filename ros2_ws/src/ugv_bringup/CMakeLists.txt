@@ -96,6 +96,7 @@ install(TARGETS
 )
 
 install(PROGRAMS scripts/speaker_node.py DESTINATION lib/${PROJECT_NAME} RENAME speaker_node)
+install(PROGRAMS scripts/announce_ready.py DESTINATION lib/${PROJECT_NAME} RENAME announce_ready)
 install(DIRECTORY sounds DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)

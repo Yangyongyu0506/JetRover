@@ -62,7 +62,7 @@ Jetson 默认使用组合模式（`use_composition:=True`）。本仓库的 Nav2
 # 等价 ROS 入口，需先加载 ros2_ws/install/setup.bash
 # ros2 launch ugv_odom three_odom.launch.py
 
-# 终端二，听到 Initialization finish! 后开始
+# 终端二，听到 Odometry initialization complete 后开始
 ./ros2_ws/scripts/record.sh square_01
 ```
 
@@ -339,19 +339,33 @@ ros2 topic echo /base/motor_control
 
 ## 扬声器
 
-`ugv_bringup` 的独立节点 `speaker_node` 使用 `aplay` 离线播放英文提示。三路启动时，`/odom`、RF2O 与 VINS 在最近一秒内都发出有效位姿后，自动播报一次 “Initialization finish!”。单独使用 `bringup.launch.py` 时只等待 `/odom`。关闭底盘后不自动播报。音频播放失败不会阻塞底盘或 VINS。
+`ugv_bringup/speaker_node` 使用 `aplay` 离线串行播放英文提示。每个阶段就绪后播报一次。
 
-默认声卡为 `plughw:CARD=Device,DEV=0`。在另一台车上用 `aplay -L` 确认设备名，再通过 `./ros2_ws/scripts/run.sh speaker_device:=设备名` 指定。静音启动用 `./ros2_ws/scripts/run.sh use_speaker:=false`。
+| 提示语 | 自动触发条件 | 服务 |
+|---|---|---|
+| Radio initialization complete | 语音节点初始化完成 | `/speaker_node/radio` |
+| Odometry initialization complete | `three_odom.launch.py` 收到最近一秒内的有效 `/odom`、`/odom/laser` 和 `/vins/odometry` 位姿 | `/speaker_node/odometry` |
+| Navigation initialization complete | AMCL 或 Cartographer 导航入口的定位和导航生命周期管理器均通过 `is_active` 检查 | `/speaker_node/navigation` |
+
+里程计和导航 launch 通过 `ExecuteProcess` 启动独立的 `ugv_bringup/announce_ready` 服务客户端。
+客户端等待语音服务最多 12 秒，服务可用后等待对应阶段就绪，发送一次请求后退出。
+单独启动 `bringup.launch.py` 只播报 Radio。导航复用已有语音节点，`mode:=localization` 不播报导航完成。
+
+默认声卡为 `plughw:CARD=Device,DEV=0`。在另一台车上用 `aplay -L` 确认设备名，再通过 `./ros2_ws/scripts/run.sh speaker_device:=设备名` 指定。静音启动用 `./ros2_ws/scripts/run.sh use_speaker:=false`。两个导航入口也接受 `use_speaker:=false`，可单独关闭导航提示。
 
 ```bash
 source ros2_ws/install/setup.bash
 # 已启动整车时，直接调用服务重播
-ros2 service call /speaker_node/play std_srvs/srv/Trigger '{}'
-# 未启动整车时，单独启动扬声器，在另一个终端调用上面的服务
+ros2 service call /speaker_node/radio std_srvs/srv/Trigger '{}'
+ros2 service call /speaker_node/odometry std_srvs/srv/Trigger '{}'
+ros2 service call /speaker_node/navigation std_srvs/srv/Trigger '{}'
+# 也可单独启动扬声器，跳过启动提示，在另一个终端调用上面的服务
 ros2 run ugv_bringup speaker_node --ros-args -p auto_announce:=false
 ```
 
-默认语音 `sounds/initialization.wav` 由 FFmpeg 的 Flite 滤镜使用 `slt` 英文声音合成。可用节点参数 `wav_file` 指定其他本地 WAV 文件。
+三条 `ugv_bringup/sounds/*_initialization.wav` 由 FFmpeg Flite 的 `slt` 英文声音合成，
+格式为 16 kHz 单声道 PCM16。原有 `/speaker_node/play` 服务仍可手动播放
+`wav_file` 指定的本地 WAV，默认是 `sounds/initialization.wav`。
 
 ## 在线自适应里程计
 

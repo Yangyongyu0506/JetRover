@@ -3,8 +3,11 @@
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
-from launch.actions import Shutdown
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, GroupAction, Shutdown
+from launch.conditions import IfCondition, LaunchConfigurationEquals
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.substitutions import ExecutableInPackage
 from ugv_nav.maps import map_state
 from ugv_nav.stack import rover_navigation
 
@@ -49,4 +52,12 @@ def cartographer(metadata, args):
 
 def generate_launch_description():
     """Start pure localization without running SLAM or a second grid publisher."""
-    return rover_navigation(cartographer)
+    launch = rover_navigation(cartographer)
+    launch.add_action(DeclareLaunchArgument('use_speaker', default_value='true'))
+    announce = ExecuteProcess(
+        condition=IfCondition(LaunchConfiguration('use_speaker')),
+        cmd=[ExecutableInPackage('announce_ready', 'ugv_bringup'), '/speaker_node/navigation'],
+        output='screen')
+    launch.add_action(GroupAction(
+        condition=LaunchConfigurationEquals('mode', 'navigation'), actions=[announce]))
+    return launch
