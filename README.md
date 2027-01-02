@@ -125,11 +125,15 @@ ros2 launch ugv_nav nav2_amcl.launch.py
 ros2 launch ugv_nav nav2_cartographer.launch.py
 ```
 
-另开 Foxglove，在 3D 面板选择固定坐标系 `map`，显示 `/map`、`/scan`、`/plan` 和 TF。
-地图订阅使用 transient local。保持停车，关闭在线建图和其他速度发布者。
+另开 Foxglove，在 3D 面板启用 `/map`、`/tf_static` 和 `/tf`，将 **Display frame** 设为 `map`。
+如手动指定 **Fixed frame**，也选择 `map`。显示 `/scan` 和 `/plan`。保持停车，关闭在线建图和其他速度发布者。
+两个入口在启动时读取所选地图 YAML 的 `origin: [x, y, yaw]`，通过 `/tf_static` 发布
+`map → map_grid_origin`，让 3D 面板在定位前就能识别 `map`。子坐标系表示栅格原点。
+在初始定位完成前，车体和雷达还不能叠加到地图上。
 
-1. 选择 **Pose Estimate**，向 `/initialpose` 发 `geometry_msgs/msg/PoseWithCovarianceStamped`，
-   在地图上指定车体中心和朝向。AMCL 使用协方差，Cartographer 使用二维位姿初始化相对冻结地图的新轨迹。
+1. 选择 **Publish 2D pose estimate**，向 `/initialpose` 发 `geometry_msgs/msg/PoseWithCovarianceStamped`，
+   在地图上指定车体中心和朝向。已知起点坐标时，也可以用 **Publish** 面板直接向该话题发送位姿。
+   AMCL 使用协方差，Cartographer 使用二维位姿初始化相对冻结地图的新轨迹。
 2. 核对激光与墙面重合、`map → odom → base_footprint` 连通，等待
    `ros2 service call /lifecycle_manager_navigation/is_active std_srvs/srv/Trigger {}` 返回 `success: true`。
 3. 选择 **Pose**，向 `/goal_pose` 发 `geometry_msgs/msg/PoseStamped`。两条输入的 `header.frame_id` 均为 `map`。
@@ -137,6 +141,17 @@ ros2 launch ugv_nav nav2_cartographer.launch.py
    控制和恢复指令经 `/cmd_vel_nav` 平滑后输出 `/cmd_vel`（Twist）。
 4. 重新定位前先结束当前导航并停车。切换实验先停止原导航入口，再重新发布初始位姿。
    仅验证定位时加 `mode:=localization`，此模式没有目标导航动作。
+
+若找不到 `map`，在已加载工作区的终端检查静态地图和栅格原点。地图在激活时发布一次，
+晚订阅需请求可靠、持久的消息。`ros2 topic hz /map` 缺少连续帧时无法计算频率。
+
+```bash
+ros2 topic echo /map nav_msgs/msg/OccupancyGrid --once --field info \
+  --qos-reliability reliable --qos-durability transient_local --qos-depth 1
+ros2 run tf2_ros tf2_echo map map_grid_origin
+```
+
+确认 Foxglove 的 `/tf_static` 订阅正常。不要手动补静态 `map → odom`，该变换由当前定位算法独占。
 
 两个入口默认 `map_name:=home`、`use_composition:=True`。可传 `use_composition:=False` 以独立进程运行，
 回放时传 `use_sim_time:=true`。默认参数见 [nav2.yaml](ros2_ws/src/ugv_nav/config/nav2.yaml)，

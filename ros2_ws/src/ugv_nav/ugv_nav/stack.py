@@ -10,7 +10,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetRemap
 from nav2_common.launch import RewrittenYaml
-from ugv_nav.maps import map_yaml
+from ugv_nav.maps import map_with_origin
 
 
 def include_nav2(filename, args):
@@ -28,7 +28,7 @@ def _start(context, localize):
         return LaunchConfiguration(name).perform(context)
 
     share = get_package_share_directory('ugv_nav')
-    metadata = map_yaml(share, value('map_name'))
+    metadata, (x, y, yaw) = map_with_origin(share, value('map_name'))
     navigate = value('mode') == 'navigation'
     compose = navigate and value('use_composition').lower() == 'true'
     sim = value('use_sim_time').lower() == 'true'
@@ -42,7 +42,15 @@ def _start(context, localize):
         'autostart': value('autostart'), 'use_composition': str(compose),
         'container_name': 'nav2_container',
     }
-    actions = [LogInfo(msg=f'Nav2 map: {metadata}. Set /initialpose in map before /goal_pose.')]
+    actions = [
+        LogInfo(msg=f'Nav2 map: {metadata}. Set /initialpose in map before /goal_pose.'),
+        # Expose the grid's origin to Foxglove before localization. Only the
+        # selected localizer may connect the map and odometry trees.
+        Node(package='tf2_ros', executable='static_transform_publisher',
+             name='map_grid_origin_tf', output='screen', parameters=[{'use_sim_time': sim}],
+             arguments=['--frame-id', 'map', '--child-frame-id', 'map_grid_origin',
+                        '--x', str(x), '--y', str(y), '--yaw', str(yaw)]),
+    ]
     if compose:
         # The nested costmap nodes also read the container's parameter file.
         actions.append(Node(

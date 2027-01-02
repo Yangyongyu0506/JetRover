@@ -35,6 +35,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from std_srvs.srv import Trigger
+from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 from ugv_nav.maps import map_yaml
 import yaml
@@ -302,6 +303,29 @@ class Trial:
             require(services.get(key) == ['nav2_msgs/srv/ClearEntireCostmap'], key)
         self.note('核对 6 个导航与恢复动作类型、两张代价地图的清除服务和生命周期服务')
 
+    def check_grid_origin(self, grid):
+        """Join /tf_static late like a 3D viewer, before sending the initial pose."""
+        transforms = []
+        sub = self.node.create_subscription(
+            TFMessage, '/tf_static',
+            lambda msg: transforms.extend(tf for tf in msg.transforms
+                                          if tf.child_frame_id == 'map_grid_origin'),
+            QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        try:
+            self.wait('latched map_grid_origin TF', lambda: transforms)
+        finally:
+            self.node.destroy_subscription(sub)
+        origin = grid.info.origin
+        for tf in transforms:
+            require(tf.header.frame_id == 'map', tf)
+            p, q = tf.transform.translation, tf.transform.rotation
+            expected, rotation = origin.position, origin.orientation
+            distance = math.dist((p.x, p.y, p.z), (expected.x, expected.y, expected.z))
+            dot = q.x*rotation.x + q.y*rotation.y + q.z*rotation.z + q.w*rotation.w
+            require(distance < 1.e-6 and abs(abs(dot) - 1.) < 1.e-6,
+                    f'Grid TF {tf.transform} disagrees with map origin {origin}')
+        self.note('晚订阅 /tf_static 收到 map → map_grid_origin，与地图原点及朝向一致')
+
     def initialize(self):
         msg = PoseWithCovarianceStamped()
         msg.header.frame_id = 'map'
@@ -360,6 +384,7 @@ class Trial:
         grid = self.call('/map_server/map', GetMap).map
         require(grid.header.frame_id == 'map' and grid.data == self.maps[-1].data,
                 'Service and latched grid disagree')
+        self.check_grid_origin(grid)
         if self.backend == 'cartographer':
             states = self.call('/get_trajectory_states', GetTrajectoryStates).trajectory_states
             require(states.trajectory_id and set(states.trajectory_state) == {
@@ -367,9 +392,10 @@ class Trial:
             self.note('初始位姿前仅载入冻结轨迹')
         self.robot.load(grid)
         self.pump(1.)
-        require(not self.localized() and not self.robot.cmd, 'Unexpected startup pose or motion')
+        require(not self.tf.can_transform('map', 'odom', Time()) and
+                not self.localized() and not self.robot.cmd, 'Unexpected startup pose or motion')
         self.note(f'{grid.info.width} × {grid.info.height} 地图，/map 与 /map_server/map 一致，'
-                  '初始位姿前无全局 TF 或速度指令')
+                  '初始位姿前无 map → odom 或速度指令')
         first = self.initialize()
         if self.backend == 'cartographer':
             require(first != self.initialize(), 'No new trajectory on reinitialization')

@@ -64,5 +64,7 @@ ros2 launch ugv_nav nav2_amcl.launch.py
 ros2 launch ugv_nav nav2_cartographer.launch.py
 ```
 
-默认使用 `src/ugv_nav/map/home/`。停车后在 Foxglove 的 `map` 坐标系发布 `/initialpose`（PoseWithCovarianceStamped）。
+默认使用 `src/ugv_nav/map/home/`。启动时先发布静态 `map → map_grid_origin`。
+在 Foxglove 3D 面板启用 `/map` 和 TF，**Display frame** 选 `map`。停车后使用
+**Publish 2D pose estimate** 发布 `/initialpose`（PoseWithCovarianceStamped）。
 确认激光与地图对齐、导航已激活，再发布 `/goal_pose`（PoseStamped）。[详细步骤](README.md#在已有地图上导航)。

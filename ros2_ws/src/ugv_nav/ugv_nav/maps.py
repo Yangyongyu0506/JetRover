@@ -1,5 +1,6 @@
 """Resolve a named private map in a JetRover workspace or standalone install."""
 
+import math
 from pathlib import Path
 
 import yaml
@@ -17,8 +18,8 @@ def map_root(share):
     return share / 'map'
 
 
-def map_yaml(share, name):
-    """Require a directory name and a matching, relocatable Nav2 image."""
+def map_with_origin(share, name):
+    """Resolve the Nav2 image and its grid origin in map coordinates."""
     if not name or name.startswith('.') or '/' in name or '\\' in name:
         raise ValueError('map_name must be a single directory name under ugv_nav/map')
     folder = map_root(share) / name
@@ -31,7 +32,22 @@ def map_yaml(share, name):
         data = yaml.safe_load(stream)
     if not isinstance(data, dict) or data.get('image') not in ('map.pgm', './map.pgm'):
         raise ValueError(f'{metadata} must reference the adjacent map.pgm')
-    return metadata
+    origin = data.get('origin')
+    try:
+        if (not isinstance(origin, list) or len(origin) != 3 or
+                any(isinstance(v, bool) for v in origin)):
+            raise ValueError
+        pose = tuple(float(v) for v in origin)
+        if not all(map(math.isfinite, pose)):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f'{metadata} requires a finite origin [x, y, yaw]') from exc
+    return metadata, pose
+
+
+def map_yaml(share, name):
+    """Return the validated metadata path for the selected map."""
+    return map_with_origin(share, name)[0]
 
 
 def map_state(metadata):
